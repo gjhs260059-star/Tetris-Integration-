@@ -7,6 +7,7 @@
  *   - 업적 (openAchievements)
  *   - 스킨 및 테마 + 커스텀 편집기 (openThemes / buildCustomEditor / setTheme)
  *   - 설정 페이지 + 키보드 바인딩 + 배경 선택 (openSettings / closeSettings / buildSettings / onBgFile)
+ *   - 패치 노트 화면 + 업데이트 후 1회 팝업 (openPatchNotes / checkPatchNotes, v5.10.2)
  * Loaded before ui_v5.8.js; instantiated via NT.createUIPages(ctx).
  */
 (function (global) {
@@ -600,8 +601,109 @@
       });
     }
 
+    // ---------------- 패치 노트 (데이터: patchnotes_v5.10.js ← patchnotes.py 자동 생성) ----------------
+    var PATCH_SEEN_KEY = "nt_patch_seen";
+    var PATCH_TAGS = { "신규": "new", "변경": "chg", "수정": "fix", "밸런스": "bal" };
+
+    function patchNotes() {
+      var n = NT.PATCH_NOTES;
+      return Array.isArray(n) ? n.filter(function (x) { return x && typeof x.version === "string"; }) : [];
+    }
+    function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { global.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+    function hasSavedData() {           // nt54_* 가 하나도 없으면 첫 실행 (업데이트가 아님)
+      try {
+        var ls = global.localStorage;
+        for (var i = 0; i < ls.length; i++) if (String(ls.key(i)).indexOf("nt54_") === 0) return true;
+      } catch (e) { /* ignore */ }
+      return false;
+    }
+
+    /** 한 버전의 섹션(태그 + • 항목). limit 개를 넘으면 '… 외 N개' */
+    function fillPatchSections(parent, note, limit) {
+      var shown = 0, total = 0;
+      (Array.isArray(note.sections) ? note.sections : []).forEach(function (sec) {
+        var items = (sec && Array.isArray(sec.items)) ? sec.items : [];
+        if (!items.length) return;
+        total += items.length;
+        if (limit && shown >= limit) return;
+        var name = String(sec.name || "");
+        mk("div", "pnTag " + (PATCH_TAGS[name] || "etc"), name, parent);
+        var ul = mk("ul", "pnList", null, parent);
+        items.forEach(function (it) {
+          if (limit && shown >= limit) return;
+          shown++;
+          mk("li", null, String(it), ul);
+        });
+      });
+      if (total > shown) mk("div", "note", "… 외 " + (total - shown) + "개 (전체 보기에서 확인)", parent);
+    }
+
+    function openPatchNotes() {
+      var body = openView("patchnotes", "📜 패치 노트");
+      var notes = patchNotes();
+      mk("div", "note", "현재 게임 v" + NT.VERSION + " · 위아래로 밀어서 스크롤", body);
+      if (!notes.length) { plain(body, "패치 노트 데이터를 불러오지 못했어요."); return; }
+      notes.forEach(function (n, i) {
+        var card = mk("div", "pnCard" + (i === 0 ? " latest" : ""), null, body);
+        var head = mk("div", "pnHead", null, card);
+        mk("span", "pnVer", "v" + n.version, head);
+        if (i === 0) mk("span", "pnBadge", "최신", head);
+        if (n.date) mk("span", "pnDate", String(n.date), head);
+        if (n.title) mk("div", "pnTitle", String(n.title), card);
+        fillPatchSections(card, n, 0);
+      });
+      lsSet(PATCH_SEEN_KEY, notes[0].version);
+      closePatchPopup();
+    }
+
+    var patchPopup = null;
+    function closePatchPopup() {
+      if (!patchPopup) return;
+      try { patchPopup.remove(); } catch (e) { /* ignore */ }
+      patchPopup = null;
+      doc.removeEventListener("keydown", patchPopupKey, true);
+    }
+    function patchPopupKey(e) {
+      if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); closePatchPopup(); }
+    }
+    function showPatchPopup(note) {
+      closePatchPopup();
+      var ov = mk("div", "page dim show pnPop", null, doc.body);
+      ov.id = "pgPatch";
+      var card = mk("div", "card pnPopCard", null, ov);
+      mk("div", "pnKicker", "✨ 업데이트 완료", card);
+      mk("h2", "pnPopTitle", "새 버전 v" + note.version + " 패치 노트", card);
+      if (note.title) mk("div", "pnTitle", String(note.title), card);
+      var box = mk("div", "pnPopBody", null, card);
+      fillPatchSections(box, note, 8);
+      btn(card, "📜 전체 패치 노트", function () { closePatchPopup(); openPatchNotes(); });
+      btn(card, "닫기", closePatchPopup, "pink");
+      ov.addEventListener("click", function (e) { if (e.target === ov) closePatchPopup(); });
+      doc.addEventListener("keydown", patchPopupKey, true);
+      patchPopup = ov;
+      return ov;
+    }
+
+    /** 업데이트 후 처음이면 '새 버전 패치 노트' 팝업을 한 번만 (localStorage nt_patch_seen) */
+    function checkPatchNotes() {
+      var notes = patchNotes();
+      if (!notes.length) return false;
+      var latest = notes[0].version;
+      if (lsGet(PATCH_SEEN_KEY) === latest) return false;
+      if (c.getScreen() !== "menu") return false;            // 초대 링크 등으로 다른 화면이면 다음 실행 때
+      var update = hasSavedData();
+      lsSet(PATCH_SEEN_KEY, latest);
+      if (!update) return false;                               // 첫 실행은 기록만
+      showPatchPopup(notes[0]);
+      return true;
+    }
+
     return {
       openStats: openStats,
+      openPatchNotes: openPatchNotes,
+      checkPatchNotes: checkPatchNotes,
+      closePatchPopup: closePatchPopup,
       showLastResults: showLastResults,
       openResults: openResults,
       playAgain: playAgain,

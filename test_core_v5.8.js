@@ -664,7 +664,7 @@ test("replay store: QuotaExceeded -> evict oldest unprotected and retry, else nu
 
 // ---- Phase 1 v5.8.0 extensions ----
 test("v5.8 VERSION & DEFAULT_RULES 4 new Puyo keys + backward compat", () => {
-  assert.strictEqual(NT.VERSION, "5.10.1");
+  assert.strictEqual(NT.VERSION, "5.10.2");
   assert.strictEqual(NT.DEFAULT_RULES.puyo_div, 70);
   assert.strictEqual(NT.DEFAULT_RULES.t2p, 6);
   assert.strictEqual(NT.DEFAULT_RULES.p2t, 6);
@@ -727,6 +727,46 @@ test("TetrisAI 5 tiers (초급~챔피언) clear lines & never freeze in awaiting
       assert.ok(c.lines > 0, lv + " AI cleared 0 lines");
     }
   }
+});
+
+// ---- v5.10.2 patch notes: patchnotes_v5.10.js must equal patchnotes.py ----
+test("patch notes JS (patchnotes_v5.10.js) equals patchnotes.py data", () => {
+  const pctx = { console };
+  pctx.globalThis = pctx;
+  vm.createContext(pctx);
+  const src = fs.readFileSync(path.join(__dirname, "patchnotes_v5.10.js"), "utf8");
+  assert.ok(src.startsWith("/* 자동 생성 — patchnotes.py 수정 후 python tools_make_patchnotes.py"), "header comment");
+  vm.runInContext(src, pctx, { filename: "patchnotes_v5.10.js" });
+  const js = JSON.parse(JSON.stringify(pctx.NT.PATCH_NOTES));
+  assert.ok(Array.isArray(js) && js.length > 0);
+  const ver = (v) => v.split(".").map(Number);
+  for (let i = 0; i < js.length; i++) {
+    const n = js[i];
+    assert.deepStrictEqual(Object.keys(n).sort(), ["date", "sections", "title", "version"]);
+    if (i > 0) {
+      const a = ver(js[i - 1].version), b = ver(n.version);
+      let cmp = 0;
+      for (let k = 0; k < Math.max(a.length, b.length) && !cmp; k++) cmp = (a[k] || 0) - (b[k] || 0);
+      assert.ok(cmp > 0, "newest first: " + js[i - 1].version + " > " + n.version);
+    }
+    for (const sec of n.sections) {
+      assert.strictEqual(typeof sec.name, "string");
+      assert.ok(sec.items.length > 0 && sec.items.every((t) => typeof t === "string" && t));
+    }
+  }
+  const cp = require("child_process");
+  const code = "import ast,json,sys\n" +
+    "t=ast.parse(open(sys.argv[1],encoding='utf-8').read())\n" +
+    "v=[ast.literal_eval(n.value) for n in t.body if isinstance(n,ast.Assign) and any(getattr(x,'id','')=='PATCH_NOTES' for x in n.targets)][0]\n" +
+    "sys.stdout.buffer.write(json.dumps(v,ensure_ascii=False).encode('utf-8'))\n";
+  let r = null;
+  for (const py of ["python3", "python", "py"]) {
+    r = cp.spawnSync(py, ["-c", code, path.join(__dirname, "patchnotes.py")], { encoding: "utf8" });
+    if (!r.error) break;
+  }
+  if (!r || r.error) { console.log("       (python 없음: patchnotes.py 비교 생략)"); return; }
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(js, JSON.parse(r.stdout), "patchnotes_v5.10.js 가 patchnotes.py 와 달라요 → python tools_make_patchnotes.py");
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

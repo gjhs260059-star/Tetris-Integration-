@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON CYBERPUNK TETRIS v5.10.1 (Tkinter)
+NEON CYBERPUNK TETRIS v5.10.2 (Tkinter)
 ----------------------------------
 [v2 기능 그대로 유지]
   7-bag / NEXT 3개 / HOLD / 고스트 / 락 딜레이 / SRS 월킥 / 콤보 / B2B / 레벨 모드 ON·OFF
@@ -74,7 +74,7 @@ except ImportError:
     except Exception as e:
         print(f"[경고] Pillow 설치 실패: {e}")
 
-VERSION = "5.10.1"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
+VERSION = "5.10.2"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
 
 
 class _NullNetworkManager:
@@ -138,6 +138,15 @@ except ImportError as _e:
     PUYO_AI_LEVELS = {}
     PuyoCore = None
     PUYO_W, PUYO_VISIBLE_H, PUYO_TOTAL_H, PUYO_DEAD_ROW, PUYO_OJAMA = 6, 12, 13, 1, 5
+
+# 패치 노트 데이터는 patchnotes.py 에 따로 있어요 (없거나 잘못돼도 게임은 정상 실행)
+try:
+    from patchnotes import PATCH_NOTES
+    if not isinstance(PATCH_NOTES, list):
+        PATCH_NOTES = []
+except Exception as _e:
+    print(f"[알림] patchnotes.py 를 불러올 수 없어요 (패치 노트 화면 없이 실행): {_e}")
+    PATCH_NOTES = []
 
 if PIL_OK:
     RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
@@ -2424,10 +2433,15 @@ class ScrollFrame(tk.Frame):
     def _wheel(self, e):
         self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
+    def _wheel_x11(self, e):                  # 리눅스(X11) 휠 = Button-4/5
+        self.canvas.yview_scroll(-1 if e.num == 4 else 1, "units")
+
     def finish(self):
         """내용을 다 채운 뒤 호출 → 모든 하위 위젯에서 마우스 휠 스크롤"""
         def bind(w):
             w.bind("<MouseWheel>", self._wheel)
+            w.bind("<Button-4>", self._wheel_x11)
+            w.bind("<Button-5>", self._wheel_x11)
             for ch in w.winfo_children():
                 bind(ch)
         bind(self)
@@ -3065,6 +3079,8 @@ class MenuPages:
             ("스킨 및 테마", lambda: self.app.open_page("themes", self.build_themes, None)),
             ("설정", lambda: self.app.open_page("settings", self.build_settings)),
         ]
+        if PATCH_NOTES:
+            items.append(("📜 패치 노트", lambda: self.app.open_page("patch_notes", self.build_patch_notes)))
         for text, cmd in items:
             b = tk.Button(page, text=text, command=cmd, width=26, bg=th["C_BTN"],
                           fg=th["C_CYAN"], activebackground=th["C_CYAN"],
@@ -3076,6 +3092,139 @@ class MenuPages:
             b.bind("<Leave>", lambda e, w=b: w.config(bg=th["C_BTN"]))
         self.lbl(page, f"v{VERSION}   ·   F11 전체화면  ·  Esc 뒤로", 8,
                  fg=mix(th["C_TEXT"], th["C_PANEL"], 0.45)).pack(side="bottom", pady=8)
+
+    # ---------------- 패치 노트 ----------------
+    PATCH_TAG_COLORS = {"신규": "C_CYAN", "변경": "#FFEA00", "수정": "#39FF14", "밸런스": "C_PINK"}
+
+    def _patch_tag_color(self, name):
+        c = self.PATCH_TAG_COLORS.get(name)
+        if c is None:
+            return mix(self.app.th["C_TEXT"], self.app.th["C_PANEL"], 0.25)
+        return self.app.th.get(c, c) if c.startswith("C_") else c
+
+    def _patch_sections(self, parent, note, bg, wrap, limit=None):
+        """한 버전의 섹션(태그 + • 항목)을 parent 에 채움. limit 개를 넘으면 '… 외 N개'"""
+        th = self.app.th
+        shown = total = 0
+        for sec in note.get("sections") or []:
+            items = [str(i) for i in (sec.get("items") or [])]
+            if not items:
+                continue
+            total += len(items)
+            if limit is not None and shown >= limit:
+                continue
+            tag_row = tk.Frame(parent, bg=bg)
+            tag_row.pack(fill="x", padx=10, pady=(6, 1))
+            tk.Label(tag_row, text=f" {sec.get('name', '')} ", bg=self._patch_tag_color(sec.get("name")),
+                     fg=th["C_BG"], font=self.app.F(8, True)).pack(side="left")
+            for it in items:
+                if limit is not None and shown >= limit:
+                    break
+                shown += 1
+                self.lbl(parent, "•  " + it, 9, bg=bg, anchor="w", justify="left",
+                         wraplength=wrap).pack(fill="x", padx=(18, 10), pady=1)
+        if total > shown:
+            self.lbl(parent, f"… 외 {total - shown}개 (전체 보기에서 확인)", 8, bg=bg, anchor="w",
+                     fg=mix(th["C_TEXT"], bg, 0.45)).pack(fill="x", padx=18, pady=(2, 0))
+
+    def build_patch_notes(self, page):
+        th = self.app.th
+        body = self.page_header(page, "📜 패치 노트")
+        dim = mix(th["C_TEXT"], th["C_PANEL"], 0.45)
+        self.lbl(body, f"현재 게임 v{VERSION}  ·  마우스 휠 / ↑ ↓ / PgUp PgDn 으로 스크롤", 9,
+                 fg=dim, anchor="w").pack(fill="x")
+        sf = ScrollFrame(body, th["C_PANEL"])
+        sf.pack(fill="both", expand=True, pady=4)
+        wrap = max(260, self.app.page_size()[0] - 120)
+        for i, note in enumerate(PATCH_NOTES):
+            try:
+                latest = i == 0
+                bg = th["C_BTN"] if latest else th["C_PANEL"]
+                card = tk.Frame(sf.inner, bg=bg, highlightthickness=2 if latest else 1,
+                                highlightbackground=th["C_CYAN"] if latest else th["C_GRID"])
+                card.pack(fill="x", pady=4, padx=2)
+                head = tk.Frame(card, bg=bg)
+                head.pack(fill="x", padx=10, pady=(8, 0))
+                self.lbl(head, f"v{note['version']}", 15, True,
+                         fg=th["C_CYAN"] if latest else th["C_PINK"], bg=bg).pack(side="left")
+                if latest:
+                    tk.Label(head, text=" 최신 ", bg=th["C_PINK"], fg=th["C_BG"],
+                             font=self.app.F(8, True)).pack(side="left", padx=8)
+                if note.get("date"):
+                    self.lbl(head, str(note["date"]), 9, fg=mix(th["C_TEXT"], bg, 0.4),
+                             bg=bg).pack(side="right")
+                self.lbl(card, str(note.get("title", "")), 11, True, bg=bg, anchor="w",
+                         justify="left", wraplength=wrap).pack(fill="x", padx=10, pady=(2, 0))
+                self._patch_sections(card, note, bg, wrap)
+                tk.Frame(card, bg=bg, height=8).pack(fill="x")
+            except Exception as e:                     # 데이터 한 칸이 잘못돼도 나머지는 표시
+                print(f"[경고] 패치 노트 표시 실패: {e}")
+        sf.finish()
+
+        def on_key(key):
+            step = {"up": (-1, "units"), "down": (1, "units"), "prior": (-1, "pages"),
+                    "next": (1, "pages")}.get(key)
+            if step:
+                sf.canvas.yview_scroll(step[0], step[1])
+            elif key == "home":
+                sf.canvas.yview_moveto(0)
+            elif key == "end":
+                sf.canvas.yview_moveto(1)
+        self.app.page_key = on_key
+
+    def check_patch_notes(self):
+        """업데이트 후 처음 실행이면 '새 버전 패치 노트' 팝업을 한 번만 보여 줌 (settings.json 에 기억)"""
+        app = self.app
+        try:
+            latest = str(PATCH_NOTES[0]["version"]) if PATCH_NOTES else ""
+        except Exception:
+            return
+        if not latest or app.patch_seen == latest:
+            return
+        fresh = not app.raw_settings          # settings.json 이 없으면 첫 설치 → 팝업 없이 기록만
+        app.patch_seen = latest
+        app.save_settings()
+        if not fresh and app.screen == "menu" and app.page is not None:
+            self.show_patch_popup(app.page, PATCH_NOTES[0])
+
+    def show_patch_popup(self, page, note):
+        th = self.app.th
+        bg = th["C_BG"]
+        w = self.app.page_size()[0]
+        ov = tk.Frame(page, bg=bg, highlightthickness=2, highlightbackground=th["C_PINK"])
+        ov.place(relx=0.5, rely=0.5, anchor="center", width=min(w - 30, int(520 * self.app.scale)))
+        self.lbl(ov, "✨ 업데이트 완료", 10, True, fg=th["C_PINK"], bg=bg).pack(pady=(12, 0))
+        self.lbl(ov, f"새 버전 v{note.get('version', '')} 패치 노트", 17, True,
+                 fg=th["C_CYAN"], bg=bg).pack()
+        wrap = min(w - 80, int(470 * self.app.scale))
+        self.lbl(ov, str(note.get("title", "")), 10, True, bg=bg, wraplength=wrap).pack(pady=(2, 2))
+        tk.Frame(ov, bg=th["C_CYAN"], height=2).pack(fill="x", padx=12, pady=(2, 2))
+        try:
+            self._patch_sections(ov, note, bg, wrap - 20, limit=8)
+        except Exception:
+            pass
+        btns = tk.Frame(ov, bg=bg)
+        btns.pack(pady=12)
+
+        def close():
+            if self.app.page_key is on_key:
+                self.app.page_key = None
+            ov.destroy()
+
+        def full():
+            close()
+            self.app.open_page("patch_notes", self.build_patch_notes)
+
+        def on_key(key):
+            if key in ("return", "space"):
+                close()
+        self.app.make_button(btns, "📜 전체 보기", full, width=14,
+                             font=self.app.F(10, True), pady=4).pack(side="left", padx=4)
+        self.app.make_button(btns, "닫기", close, width=10,
+                             font=self.app.F(10, True), pady=4).pack(side="left", padx=4)
+        self.app.page_key = on_key
+        ov.lift()
+        return ov
 
     def build_stats(self, page, tab="classic"):
         th = self.app.th
@@ -5995,6 +6144,7 @@ class Tetris:
         self.nickname = ""
         self.sens = dict(DEFAULT_SENS)
         self.raw_settings = {}
+        self.patch_seen = None            # 마지막으로 본 패치 노트 버전 (settings.json "patch_notes_seen")
         self.menu = MenuPages(self)
         self.window = WindowController(self)
         self.multi = MultiplayerController(self)
@@ -6090,6 +6240,7 @@ class Tetris:
 
         self.restart()
         self.show_menu()
+        self.root.after(400, self.menu.check_patch_notes)
 
     # 점수 / 줄 수는 core 에서 읽어옴 (v2 코드와 같은 이름 유지)
     @property
@@ -6108,6 +6259,8 @@ class Tetris:
         if not isinstance(data, dict):
             return
         self.raw_settings = data           # 모르는 항목도 저장할 때 그대로 보존
+        if isinstance(data.get("patch_notes_seen"), str):
+            self.patch_seen = data["patch_notes_seen"]
 
         merged = DEFAULT_KEYS.copy()
         saved = data.get("keys", {})
@@ -6182,6 +6335,8 @@ class Tetris:
             "custom_rules": self.multi.custom_rules,
             "window": self.window_setting(),
         })
+        if self.patch_seen:
+            data["patch_notes_seen"] = self.patch_seen
         if write_json(SETTINGS_FILE, data):
             self.raw_settings = data
 

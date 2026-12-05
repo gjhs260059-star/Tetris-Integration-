@@ -16,8 +16,8 @@
   "use strict";
 
   var NT = global.NT || (global.NT = {});
-  NT.VERSION = "5.10.1";
-  NT.CORE_VERSION = "5.10.1";
+  NT.VERSION = "5.10.2";
+  NT.CORE_VERSION = "5.10.2";
 
   // ==========================================================
   // Constants (tetris.py section 2)

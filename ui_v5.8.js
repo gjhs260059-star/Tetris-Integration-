@@ -474,7 +474,7 @@
    "bHold", "bSoft", "bCcw", "bPause", "status", "controls", "bLeft", "bRot", "bRight",
    "pgMenu", "pgPause", "pgOver", "pgSettings", "pgView", "settingsBody", "viewBody", "vTitle", "vBack",
    "menuSub", "menuBest", "mClassic", "mLevel", "mSprint", "mPuyo", "mStats", "mAch", "mTheme",
-   "mSettings", "pResume", "pRestart", "pMenu", "pauseInfo", "oResult", "oReplay", "oAgain", "oMenu", "overInfo", "overTitle",
+   "mSettings", "mNotes", "pResume", "pRestart", "pMenu", "pauseInfo", "oResult", "oReplay", "oAgain", "oMenu", "overInfo", "overTitle",
    "sBack", "bgFile"].forEach(function (id) { el[id] = $(id); });
 
   var ctx = el.board.getContext("2d");
@@ -1588,6 +1588,7 @@
     el.mAch.addEventListener("click", openAchievements);
     el.mTheme.addEventListener("click", function () { openThemes(null); });
     el.mSettings.addEventListener("click", openSettings);
+    if (el.mNotes) el.mNotes.addEventListener("click", function () { pages.openPatchNotes(); });
     el.mMulti.addEventListener("click", function () { if (NT.UI.openMulti) NT.UI.openMulti(); });
     if (el.mAiVs) el.mAiVs.addEventListener("click", function () { if (NT.UI.openAiVs) NT.UI.openAiVs(); });
     applyLayoutPrefs();
@@ -1644,6 +1645,9 @@
       try { recordScore(); finalizeGame("aborted"); saveSettings(); } catch (e) { /* ignore */ }
     });
 
+    // v5.10.2: 업데이트 후 처음이면 '새 버전 패치 노트' 팝업 1회
+    setTimeout(function () { try { pages.checkPatchNotes(); } catch (e) { /* ignore */ } }, 500);
+
     global.addEventListener("resize", queueLayout);
     global.addEventListener("orientationchange", queueLayout);
     if (global.visualViewport) global.visualViewport.addEventListener("resize", queueLayout);
@@ -1664,7 +1668,7 @@
   }
 
   NT.UI = {
-    version: "5.10.1",
+    version: "5.10.2",
     themes: THEMES,
     applyTheme: function (name) { if (name !== undefined) setTheme(name); else applyTheme(); },
     get theme() { return th; },
@@ -1685,6 +1689,7 @@
     openAchievements: openAchievements,
     openThemes: openThemes,
     openSettings: openSettings,
+    openPatchNotes: function () { pages.openPatchNotes(); },
     openResults: openResults,
     openView: openView,
     setSens: function (k, v) {         // set_sens (used by calib_v5.4.js)
