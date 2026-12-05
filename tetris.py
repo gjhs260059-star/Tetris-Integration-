@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON CYBERPUNK TETRIS v5.10.0 (Tkinter)
+NEON CYBERPUNK TETRIS v5.10.1 (Tkinter)
 ----------------------------------
 [v2 기능 그대로 유지]
   7-bag / NEXT 3개 / HOLD / 고스트 / 락 딜레이 / SRS 월킥 / 콤보 / B2B / 레벨 모드 ON·OFF
@@ -74,7 +74,7 @@ except ImportError:
     except Exception as e:
         print(f"[경고] Pillow 설치 실패: {e}")
 
-VERSION = "5.10.0"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
+VERSION = "5.10.1"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
 
 
 class _NullNetworkManager:
@@ -2463,25 +2463,160 @@ def flash_window(root):
 
 # ==========================================================
 # AI 대전: TetrisAI (순수 Python 휴리스틱) + AIVersusController
+#   모바일 core_v5.8.js TetrisAI 와 4단계 난이도·파라미터·알고리즘 동일
+#   step_ms ± jitter : 블록 1개당 생각+조작 시간 → PPS ≈ 1000 / step_ms
+#   noise            : 평가값 무작위 흔들림 (판단 실수)
+#   miss / miss_top  : miss 확률로 최선 대신 2~(miss_top+1)위 수를 고름 (조작 실수)
+#   look             : 다음 블록 1개 내다보기 (0/1), look_top = 2수 탐색할 후보 수
+#   hold             : 홀드 사용   style: 0 = 바로바로 줄 지우기, 1 = 우물+테트리스/B2B 공격형
+#   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
+# 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 · APM 3 / 14 / 42 / 67
 # ==========================================================
 TETRIS_AI_LEVELS = {
-    "초급": {"step_ms": 480, "noise": 3.5},
-    "중급": {"step_ms": 270, "noise": 1.2},
-    "상급": {"step_ms": 145, "noise": 0.25},
-    "마스터": {"step_ms": 75, "noise": 0.0},
+    "초급": {"step_ms": 1500, "jitter": 450, "noise": 0.6, "miss": 0.10, "miss_top": 3, "look": 0, "look_top": 0,
+             "hold": 0, "style": 0, "greed": 0.0, "spin": 0},
+    "중급": {"step_ms": 900, "jitter": 220, "noise": 1.2, "miss": 0.08, "miss_top": 3, "look": 0, "look_top": 0,
+             "hold": 1, "style": 1, "greed": 0.0, "spin": 0},
+    "상급": {"step_ms": 500, "jitter": 90, "noise": 0.35, "miss": 0.02, "miss_top": 3, "look": 1, "look_top": 6,
+             "hold": 1, "style": 1, "greed": 1.0, "spin": 0},
+    "마스터": {"step_ms": 310, "jitter": 35, "noise": 0.0, "miss": 0.0, "miss_top": 0, "look": 1, "look_top": 8,
+              "hold": 1, "style": 1, "greed": 1.0, "spin": 1},
 }
+AI_WELL = WIDTH - 1
+
+
+def _ai_rots():
+    out = []
+    for s in SHAPES:
+        rots = [[row[:] for row in s]]
+        for _ in range(3):
+            rots.append([list(rr) for rr in zip(*rots[-1][::-1])])
+        out.append(rots)
+    return out
+
+
+AI_ROTS = _ai_rots()
+
+
+def _ai_collide(board, x, y, sh):
+    for r, row in enumerate(sh):
+        for c, v in enumerate(row):
+            if v:
+                nx, ny = x + c, y + r
+                if nx < 0 or nx >= WIDTH or ny >= HEIGHT:
+                    return True
+                if ny >= 0 and board[ny][nx]:
+                    return True
+    return False
+
+
+def _ai_blocked(board, x, y):
+    return x < 0 or x >= WIDTH or y >= HEIGHT or (y >= 0 and board[y][x] != 0)
+
+
+def _ai_tspin(board, x, y, rot, kick):
+    """GameCore.detect_tspin 과 같은 규칙 (board = T 가 고정되기 전)"""
+    filled = 0
+    for cx, cy in ((0, 0), (2, 0), (0, 2), (2, 2)):
+        if _ai_blocked(board, x + cx, y + cy):
+            filled += 1
+    if filled < 3:
+        return 0
+    fc = FRONT_CORNERS[rot]
+    front = _ai_blocked(board, x + fc[0][0], y + fc[0][1]) and _ai_blocked(board, x + fc[1][0], y + fc[1][1])
+    return 2 if (front or kick == 4) else 1
+
+
+def _ai_moves(board, pi, spin):
+    """블록 pi 의 모든 즉시낙하 착지 (+ T-스핀 회전 넣기) 목록"""
+    res = []
+    y0 = -1 if pi == 0 else 0
+    nrot = 1 if pi == 3 else 4
+    for r in range(nrot):
+        sh = AI_ROTS[pi][r]
+        for x in range(-2, WIDTH + 2):
+            if _ai_collide(board, x, y0, sh):
+                continue
+            y = y0
+            while not _ai_collide(board, x, y + 1, sh):
+                y += 1
+            res.append({"r": r, "x": x, "y": y, "px": x, "sh": sh, "spin": 0, "ts": 0})
+            if spin and pi == 5:
+                for dr in (1, -1):
+                    nr = (r + dr + 4) % 4
+                    sh2 = AI_ROTS[5][nr]
+                    kx = ky = 0
+                    ki = -1
+                    for k, (dx, dy) in enumerate(JLSTZ_KICKS[(r, nr)]):
+                        if not _ai_collide(board, x + dx, y - dy, sh2):
+                            kx, ky, ki = x + dx, y - dy, k
+                            break
+                    if ki < 0 or not _ai_collide(board, kx, ky + 1, sh2):
+                        continue
+                    if _ai_tspin(board, kx, ky, nr, ki) == 2:
+                        res.append({"r": r, "x": x, "y": ky, "px": kx, "sh": sh2, "spin": dr, "ts": 2})
+    return res
+
+
+def _ai_place(board, mv, pi):
+    """board 사본에 수를 고정 → (새 보드, 지운 줄 수, 퍼펙트) 또는 None(블록 아웃)"""
+    nb = [row[:] for row in board]
+    for sy, row in enumerate(mv["sh"]):
+        for sx, v in enumerate(row):
+            if v:
+                ny, nx = mv["y"] + sy, mv["px"] + sx
+                if ny < 0:
+                    return None
+                if ny < HEIGHT and 0 <= nx < WIDTH:
+                    nb[ny][nx] = pi + 1
+    rem = [row for row in nb if not all(row)]
+    cleared = HEIGHT - len(rem)
+    rem = [[0] * WIDTH for _ in range(cleared)] + rem
+    pc = cleared > 0 and not any(rem[HEIGHT - 1])
+    return rem, cleared, pc
+
+
+def _ai_attack(rules, cleared, ts, pc, combo, b2b):
+    """GameCore._score 와 같은 공격 계산 → (공격, 콤보, b2b)"""
+    if not cleared:
+        return 0, -1, b2b
+    if ts == 2:
+        atk = cleared * rules["tspin_mult"]
+    else:
+        atk = rules["attack"][min(cleared, 4) - 1]
+    difficult = ts > 0 or cleared == 4
+    if difficult and b2b:
+        atk += rules["b2b"]
+    nc = combo + 1
+    atk += round(COMBO_ATTACK[min(nc, len(COMBO_ATTACK) - 1)] * rules["combo_pct"] / 100.0)
+    if pc:
+        atk += rules["pc"]
+    return atk, nc, difficult
+
+
+def _ai_atk_term(cleared, atk, b2b, greed):
+    """style 1: 공격 + 공격 없는 줄 지우기 감점 + B2B 유지"""
+    v = atk * 1.8 - cleared * 1.0 * greed
+    if cleared and atk == 0:
+        v -= 1.2 * greed * cleared
+    if b2b:
+        v += 0.6
+    return v
 
 
 class TetrisAI:
-    """현재 테트로미노의 모든 회전(4)×가로 위치 착지를 평가해 최적 수를 선택."""
+    """4단계 테트리스 AI: 현재(+홀드) 블록의 모든 착지를 평가, 상급↑ 는 다음 블록까지 2수 탐색."""
 
-    def __init__(self, level="중급"):
+    def __init__(self, level="중급", seed=None):
         self.level = level if level in TETRIS_AI_LEVELS else "중급"
-        self.cfg = TETRIS_AI_LEVELS[self.level]
-        self.rng = random.Random()
+        # 인스턴스 사본: 수마다 step_ms 를 ± jitter 로 다시 뽑음 (컨트롤러가 cfg["step_ms"] 를 읽음)
+        self.cfg = dict(TETRIS_AI_LEVELS[self.level])
+        self.base_ms = self.cfg["step_ms"]
+        self.rng = random.Random(seed)
 
     @staticmethod
     def _eval_board(board, cleared):
+        """style 0 (초급): PC v5.8 평가식 그대로 — 줄을 보이는 대로 지움"""
         heights = []
         holes = 0
         for x in range(WIDTH):
@@ -2500,46 +2635,148 @@ class TetrisAI:
         clear_bonus = (0.0, 0.76, 1.8, 3.2, 5.5)[min(4, cleared)]
         return clear_bonus - agg_h * 0.51 - holes * 0.82 - bump * 0.18
 
+    @staticmethod
+    def _eval_board2(board, incoming):
+        """style 1 (중급~마스터): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격"""
+        hs = []
+        holes = 0
+        for x in range(WIDTH):
+            top = HEIGHT
+            for y in range(HEIGHT):
+                if board[y][x]:
+                    top = y
+                    break
+            hs.append(HEIGHT - top)
+            for y2 in range(top + 1, HEIGHT):
+                if not board[y2][x]:
+                    holes += 1
+        hole_rows = 0
+        for ry in range(HEIGHT):
+            for rx in range(WIDTH):
+                if not board[ry][rx] and hs[rx] > HEIGHT - ry:
+                    hole_rows += 1
+                    break
+        agg_h = 0
+        max_h = 0
+        bump = 0
+        min_o = HEIGHT
+        for i in range(WIDTH):
+            agg_h += hs[i]
+            if hs[i] > max_h:
+                max_h = hs[i]
+            if i < AI_WELL and hs[i] < min_o:
+                min_o = hs[i]
+            if i + 1 < AI_WELL:
+                bump += abs(hs[i] - hs[i + 1])
+        # 우물 칸(AI_WELL) 말고 다른 곳에 깊게 파인 골짜기 (양옆 벽은 높은 것으로 취급)
+        wells = 0
+        for w in range(AI_WELL):
+            lh = hs[w - 1] if w > 0 else HEIGHT
+            rh = hs[w + 1] if w + 1 < AI_WELL else HEIGHT
+            d = min(lh, rh) - hs[w]
+            if d > 1:
+                wells += d * (d - 1) / 2
+        well_fill = max(0, hs[AI_WELL] - min_o)
+        depth = min(4, min_o - hs[AI_WELL])
+        danger = max(0, max_h + min(incoming, 10) - 8)
+        return (-agg_h * 0.08 - holes * 1.6 - hole_rows * 1.4 - bump * 0.26 - wells * 0.3 - well_fill * 1.1
+                + max(0, depth) * 0.25 - danger * danger * 0.45)
+
+    def plan(self, core):
+        """다음 수 결정 → {"hold", "rot", "x", "spin"} 또는 None"""
+        cfg = self.cfg
+        rules = getattr(core, "rules", None) or DEFAULT_RULES
+        limits = getattr(core, "limits", None) or {}
+        spin = bool(cfg["spin"]) and not limits.get("no_tspin")
+        incoming = core.incoming or 0
+        opts = [{"hold": False, "pi": core.piece_index, "nxt": core.queue[0]}]
+        if cfg["hold"] and not limits.get("no_hold") and not core.hold_used:
+            if core.hold_index is None:
+                if core.queue[0] != core.piece_index:
+                    opts.append({"hold": True, "pi": core.queue[0], "nxt": core.queue[1]})
+            elif core.hold_index != core.piece_index:
+                opts.append({"hold": True, "pi": core.hold_index, "nxt": core.queue[0]})
+        cands = []
+        for o in opts:
+            for mv in _ai_moves(core.board, o["pi"], spin):
+                pl = _ai_place(core.board, mv, o["pi"])
+                if pl is None:
+                    continue
+                a = None
+                if cfg["style"] == 0:
+                    v = self._eval_board(pl[0], pl[1])
+                else:
+                    a = _ai_attack(rules, pl[1], mv["ts"], pl[2], core.combo, core.b2b)
+                    v = (_ai_atk_term(pl[1], a[0], a[2], cfg["greed"])
+                         + self._eval_board2(pl[0], max(0, incoming - a[0])))
+                if o["hold"]:
+                    v -= 0.05
+                cands.append({"o": o, "mv": mv, "pl": pl, "a": a, "v": v})
+        if not cands:
+            return None
+        if cfg["look"]:
+            cands.sort(key=lambda c: -c["v"])
+            cands = cands[:cfg["look_top"]]
+            for c in cands:
+                pl, a = c["pl"], c["a"]
+                inc2 = max(0, incoming - (a[0] if a else 0))
+                t1 = 0 if cfg["style"] == 0 else _ai_atk_term(pl[1], a[0], a[2], cfg["greed"])
+                best2 = None
+                nxt = c["o"]["nxt"]
+                for mv2 in _ai_moves(pl[0], nxt, spin):
+                    pl2 = _ai_place(pl[0], mv2, nxt)
+                    if pl2 is None:
+                        continue
+                    if cfg["style"] == 0:
+                        v2 = self._eval_board(pl2[0], pl2[1])
+                    else:
+                        a2 = _ai_attack(rules, pl2[1], mv2["ts"], pl2[2], a[1], a[2])
+                        v2 = (_ai_atk_term(pl2[1], a2[0], a2[2], cfg["greed"])
+                              + self._eval_board2(pl2[0], max(0, inc2 - a2[0])))
+                    if best2 is None or v2 > best2:
+                        best2 = v2
+                c["v"] = t1 + (-1000 if best2 is None else best2) - (0.05 if c["o"]["hold"] else 0)
+        if cfg["noise"] > 0:
+            for c in cands:
+                c["v"] += self.rng.uniform(-cfg["noise"], cfg["noise"])
+        cands.sort(key=lambda c: -c["v"])
+        pick = cands[0]
+        if cfg["miss"] > 0 and len(cands) > 1 and self.rng.random() < cfg["miss"]:
+            pick = cands[1 + int(self.rng.random() * min(cfg["miss_top"], len(cands) - 1))]
+        if cfg["jitter"] > 0:
+            self.cfg["step_ms"] = int(math.floor(self.base_ms + self.rng.uniform(-cfg["jitter"], cfg["jitter"]) + 0.5))
+        return {"hold": pick["o"]["hold"], "rot": pick["mv"]["r"], "x": pick["mv"]["x"], "spin": pick["mv"]["spin"]}
+
     def choose_placement(self, core):
-        """(target_rot, target_x) 반환."""
+        """v5.8 호환: 홀드 없이 현재 블록의 (target_rot, target_x)"""
         if not core.active or core.game_over:
             return core.rot, core.x
-        best = None
-        best_sc = -1e18
-        noise = self.cfg["noise"]
-        base_shape = [row[:] for row in SHAPES[core.piece_index]]
-        for r in range(4):
-            sh = [row[:] for row in base_shape]
-            for _ in range(r):
-                sh = [list(rr) for rr in zip(*sh[::-1])]
-            for x in range(-2, WIDTH + 2):
-                if core.collides(x, core.y, sh):
-                    continue
-                y = core.y
-                while not core.collides(x, y + 1, sh):
-                    y += 1
-                nb = [row[:] for row in core.board]
-                out_top = False
-                for sy, row in enumerate(sh):
-                    for sx, v in enumerate(row):
-                        if v:
-                            ny, nx = y + sy, x + sx
-                            if ny < 0:
-                                out_top = True
-                            elif 0 <= ny < HEIGHT and 0 <= nx < WIDTH:
-                                nb[ny][nx] = v
-                if out_top:
-                    continue
-                rem = [row for row in nb if not all(row)]
-                cleared = HEIGHT - len(rem)
-                nb = [[0] * WIDTH for _ in range(cleared)] + rem
-                sc = self._eval_board(nb, cleared)
-                if noise > 0:
-                    sc += self.rng.uniform(-noise, noise)
-                if sc > best_sc:
-                    best_sc = sc
-                    best = (r, x)
-        return best if best is not None else (core.rot, core.x)
+        p = self.plan(core)
+        return (p["rot"], p["x"]) if p else (core.rot, core.x)
+
+    def step_core(self, core):
+        """한 수 두기 (홀드 → 회전 → 이동 → [T-스핀 회전] → 즉시 낙하). 줄 삭제 결과 dict 또는 None"""
+        if core is None or not core.active or core.game_over:
+            return None
+        pick = self.plan(core) or {"hold": False, "rot": core.rot, "x": core.x, "spin": 0}
+        if pick["hold"]:
+            core.hold()
+            if not core.active or core.game_over:
+                return None
+        for _ in range((pick["rot"] - core.rot) % 4):
+            core.rotate(1)
+        step_x = 1 if pick["x"] > core.x else -1
+        while core.x != pick["x"]:
+            if not core.move(step_x, 0):
+                break
+        if pick["spin"]:
+            while core.move(0, 1):
+                pass
+            core.rotate(pick["spin"])
+        info = core.hard_drop()
+        if info and info.get("rows"):
+            return core.resolve()
+        return info.get("outcome") if info else None
 
 
 class AIVersusController:
@@ -2698,15 +2935,7 @@ class AIVersusController:
             fin = self.ai_core.finish_chain_cycle()
             atk += fin.get("ac_attack", 0)
         else:
-            tr, tx = self.ai_bot.choose_placement(self.ai_core)
-            for _ in range((tr - self.ai_core.rot) % 4):
-                self.ai_core.rotate(1)
-            step_x = 1 if tx > self.ai_core.x else -1
-            while self.ai_core.x != tx:
-                if not self.ai_core.move(step_x, 0):
-                    break
-            info = self.ai_core.hard_drop()
-            out = self.ai_core.resolve() if (info and info.get("rows")) else (info.get("outcome") if info else None)
+            out = self.ai_bot.step_core(self.ai_core)
             if out and out.get("attack", 0) > 0:
                 atk += int(out["attack"])
 

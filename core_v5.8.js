@@ -16,8 +16,8 @@
   "use strict";
 
   var NT = global.NT || (global.NT = {});
-  NT.VERSION = "5.10.0";
-  NT.CORE_VERSION = "5.10.0";
+  NT.VERSION = "5.10.1";
+  NT.CORE_VERSION = "5.10.1";
 
   // ==========================================================
   // Constants (tetris.py section 2)
@@ -681,21 +681,136 @@
   }
 
   // ==========================================================
-  // TetrisAI (PC v5.8.0 4단계 난이도·가중치 동일)
+  // TetrisAI (PC tetris.py TetrisAI 와 4단계 난이도·파라미터·알고리즘 동일)
+  //   step_ms ± jitter : 블록 1개당 생각+조작 시간 → PPS ≈ 1000 / step_ms
+  //   noise            : 평가값 무작위 흔들림 (판단 실수)
+  //   miss / miss_top  : miss 확률로 최선 대신 2~(miss_top+1)위 수를 고름 (조작 실수)
+  //   look             : 다음 블록 1개 내다보기 (0/1), look_top = 2수 탐색할 후보 수
+  //   hold             : 홀드 사용   style: 0 = 바로바로 줄 지우기, 1 = 우물+테트리스/B2B 공격형
+  //   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
+  // 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 · APM 3 / 14 / 42 / 67
   // ==========================================================
   var TETRIS_AI_LEVELS = {
-    "초급": { step_ms: 480, noise: 3.5 },
-    "중급": { step_ms: 270, noise: 1.2 },
-    "상급": { step_ms: 145, noise: 0.25 },
-    "마스터": { step_ms: 75, noise: 0.0 }
+    "초급": { step_ms: 1500, jitter: 450, noise: 0.6, miss: 0.10, miss_top: 3, look: 0, look_top: 0, hold: 0, style: 0, greed: 0, spin: 0 },
+    "중급": { step_ms: 900, jitter: 220, noise: 1.2, miss: 0.08, miss_top: 3, look: 0, look_top: 0, hold: 1, style: 1, greed: 0.0, spin: 0 },
+    "상급": { step_ms: 500, jitter: 90, noise: 0.35, miss: 0.02, miss_top: 3, look: 1, look_top: 6, hold: 1, style: 1, greed: 1.0, spin: 0 },
+    "마스터": { step_ms: 310, jitter: 35, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 8, hold: 1, style: 1, greed: 1.0, spin: 1 }
   };
+  var AI_WELL = WIDTH - 1;
+  var AI_ROTS = SHAPES.map(function (s) {
+    var out = [copyShape(s)];
+    for (var r = 1; r < 4; r++) out.push(rotateCW(out[r - 1]));
+    return out;
+  });
 
   function TetrisAI(level, seed) {
     this.level = Object.prototype.hasOwnProperty.call(TETRIS_AI_LEVELS, level) ? level : "중급";
-    this.cfg = TETRIS_AI_LEVELS[this.level];
+    // per-instance copy: step_ms is re-rolled (± jitter) after every move; the controller reads cfg.step_ms
+    this.cfg = Object.assign({}, TETRIS_AI_LEVELS[this.level]);
+    this.base_ms = this.cfg.step_ms;
     this.rng = new Rng(seed !== undefined ? seed : randomSeed());
   }
 
+  function aiCollide(board, x, y, sh) {
+    for (var r = 0; r < sh.length; r++) {
+      for (var c = 0; c < sh[r].length; c++) {
+        if (sh[r][c]) {
+          var nx = x + c, ny = y + r;
+          if (nx < 0 || nx >= WIDTH || ny >= HEIGHT) return true;
+          if (ny >= 0 && board[ny][nx]) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function aiBlocked(board, x, y) {
+    return x < 0 || x >= WIDTH || y >= HEIGHT || (y >= 0 && board[y][x] !== 0);
+  }
+
+  /** same rule as GameCore.detect_tspin (board = before the T locks) */
+  function aiTspin(board, x, y, rot, kick) {
+    var filled = 0, cs = [[0, 0], [2, 0], [0, 2], [2, 2]];
+    for (var i = 0; i < 4; i++) if (aiBlocked(board, x + cs[i][0], y + cs[i][1])) filled++;
+    if (filled < 3) return 0;
+    var fc = FRONT_CORNERS[rot];
+    var front = aiBlocked(board, x + fc[0][0], y + fc[0][1]) && aiBlocked(board, x + fc[1][0], y + fc[1][1]);
+    return (front || kick === 4) ? 2 : 1;
+  }
+
+  /** every hard-drop landing (+ T-spin rotations) of piece pi: [{r, x, y, sh, spin, ts}] */
+  function aiMoves(board, pi, spin) {
+    var res = [];
+    var y0 = pi === 0 ? -1 : 0;
+    var nrot = pi === 3 ? 1 : 4;
+    for (var r = 0; r < nrot; r++) {
+      var sh = AI_ROTS[pi][r];
+      for (var x = -2; x < WIDTH + 2; x++) {
+        if (aiCollide(board, x, y0, sh)) continue;
+        var y = y0;
+        while (!aiCollide(board, x, y + 1, sh)) y++;
+        res.push({ r: r, x: x, y: y, px: x, sh: sh, spin: 0, ts: 0 });
+        if (spin && pi === 5) {
+          for (var di = 0; di < 2; di++) {
+            var dir = di === 0 ? 1 : -1;
+            var nr = (r + dir + 4) % 4, sh2 = AI_ROTS[5][nr];
+            var kicks = JLSTZ_KICKS[r + "," + nr], kx = 0, ky = 0, ki = -1;
+            for (var k = 0; k < kicks.length; k++) {
+              if (!aiCollide(board, x + kicks[k][0], y - kicks[k][1], sh2)) {
+                kx = x + kicks[k][0]; ky = y - kicks[k][1]; ki = k; break;
+              }
+            }
+            if (ki < 0 || !aiCollide(board, kx, ky + 1, sh2)) continue;
+            if (aiTspin(board, kx, ky, nr, ki) === 2) {
+              res.push({ r: r, x: x, y: ky, px: kx, sh: sh2, spin: dir, ts: 2 });
+            }
+          }
+        }
+      }
+    }
+    return res;
+  }
+
+  /** lock a move on a copy of board -> {b, cleared, pc} or null (lock-out) */
+  function aiPlace(board, mv, pi) {
+    var nb = board.map(function (row) { return row.slice(); });
+    var sh = mv.sh;
+    for (var sy = 0; sy < sh.length; sy++) {
+      for (var sx = 0; sx < sh[sy].length; sx++) {
+        if (sh[sy][sx]) {
+          var ny = mv.y + sy, nx = mv.px + sx;
+          if (ny < 0) return null;
+          if (ny < HEIGHT && nx >= 0 && nx < WIDTH) nb[ny][nx] = pi + 1;
+        }
+      }
+    }
+    var rem = [];
+    for (var ry = 0; ry < HEIGHT; ry++) {
+      var full = true;
+      for (var rx = 0; rx < WIDTH; rx++) { if (!nb[ry][rx]) { full = false; break; } }
+      if (!full) rem.push(nb[ry]);
+    }
+    var cleared = HEIGHT - rem.length;
+    while (rem.length < HEIGHT) rem.unshift(emptyRow());
+    var pc = cleared > 0 && rem[HEIGHT - 1].every(function (v) { return !v; });
+    return { b: rem, cleared: cleared, pc: pc };
+  }
+
+  /** attack of one lock, same table as GameCore._score -> {atk, combo, b2b} */
+  function aiAttack(rules, cleared, ts, pc, combo, b2b) {
+    if (!cleared) return { atk: 0, combo: -1, b2b: b2b };
+    var atk;
+    if (ts === 2) atk = cleared * rules.tspin_mult;
+    else atk = rules.attack[Math.min(cleared, 4) - 1];
+    var difficult = ts > 0 || cleared === 4;
+    if (difficult && b2b) atk += rules.b2b;
+    var nc = combo + 1;
+    atk += pyRound(COMBO_ATTACK[Math.min(nc, COMBO_ATTACK.length - 1)] * rules.combo_pct / 100.0);
+    if (pc) atk += rules.pc;
+    return { atk: atk, combo: nc, b2b: difficult };
+  }
+
+  /** style 0 (초급/중급): PC v5.8 평가식 그대로 — 줄을 보이는 대로 지움 */
   TetrisAI.evalBoard = function (board, cleared) {
     var aggH = 0, holes = 0, bump = 0, prevH = 0;
     for (var x = 0; x < WIDTH; x++) {
@@ -716,56 +831,145 @@
     return cb - aggH * 0.51 - holes * 0.82 - bump * 0.18;
   };
 
+  /** style 1 (상급/마스터): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격 */
+  TetrisAI.evalBoard2 = function (board, incoming) {
+    var hs = [], holes = 0, holeRows = 0;
+    for (var x = 0; x < WIDTH; x++) {
+      var top = HEIGHT;
+      for (var y = 0; y < HEIGHT; y++) { if (board[y][x]) { top = y; break; } }
+      hs.push(HEIGHT - top);
+      for (var y2 = top + 1; y2 < HEIGHT; y2++) if (!board[y2][x]) holes++;
+    }
+    for (var ry = 0; ry < HEIGHT; ry++) {
+      var any = false;
+      for (var rx = 0; rx < WIDTH; rx++) {
+        if (!board[ry][rx] && hs[rx] > HEIGHT - ry) { any = true; break; }
+      }
+      if (any) holeRows++;
+    }
+    var aggH = 0, maxH = 0, bump = 0, minO = HEIGHT;
+    for (var i = 0; i < WIDTH; i++) {
+      aggH += hs[i];
+      if (hs[i] > maxH) maxH = hs[i];
+      if (i < AI_WELL && hs[i] < minO) minO = hs[i];
+      if (i + 1 < AI_WELL) bump += Math.abs(hs[i] - hs[i + 1]);
+    }
+    // 우물 칸(AI_WELL) 말고 다른 곳에 깊게 파인 골짜기 (양옆 벽은 높은 것으로 취급)
+    var wells = 0;
+    for (var w = 0; w < AI_WELL; w++) {
+      var lh = w > 0 ? hs[w - 1] : HEIGHT, rh = w + 1 < AI_WELL ? hs[w + 1] : HEIGHT;
+      var d = Math.min(lh, rh) - hs[w];
+      if (d > 1) wells += d * (d - 1) / 2;
+    }
+    var wellFill = Math.max(0, hs[AI_WELL] - minO);
+    var depth = Math.min(4, minO - hs[AI_WELL]);
+    var danger = Math.max(0, maxH + Math.min(incoming, 10) - 8);
+    return -aggH * 0.08 - holes * 1.6 - holeRows * 1.4 - bump * 0.26 - wells * 0.3 - wellFill * 1.1
+      + Math.max(0, depth) * 0.25 - danger * danger * 0.45;
+  };
+
+  /** value of one placement for style 1: attack + clean-clear penalty + b2b keep */
+  function aiAtkTerm(cleared, a, greed) {
+    var v = a.atk * 1.8 - cleared * 1.0 * greed;
+    if (cleared && a.atk === 0) v -= 1.2 * greed * cleared;
+    if (a.b2b) v += 0.6;
+    return v;
+  }
+
+  /** decide the next move: {hold, rot, x, spin} */
+  TetrisAI.prototype.plan = function (core) {
+    var cfg = this.cfg, self = this;
+    var rules = core.rules || DEFAULT_RULES;
+    var spin = !!cfg.spin && !(core.limits && core.limits.no_tspin);
+    var incoming = core.incoming || 0;
+    var opts = [{ hold: false, pi: core.piece_index, nxt: core.queue[0] }];
+    if (cfg.hold && !(core.limits && core.limits.no_hold) && !core.hold_used) {
+      if (core.hold_index === null) {
+        if (core.queue[0] !== core.piece_index) opts.push({ hold: true, pi: core.queue[0], nxt: core.queue[1] });
+      } else if (core.hold_index !== core.piece_index) {
+        opts.push({ hold: true, pi: core.hold_index, nxt: core.queue[0] });
+      }
+    }
+    var cands = [];
+    opts.forEach(function (o) {
+      var moves = aiMoves(core.board, o.pi, spin);
+      for (var i = 0; i < moves.length; i++) {
+        var mv = moves[i];
+        var pl = aiPlace(core.board, mv, o.pi);
+        if (!pl) continue;
+        var v, a = null;
+        if (cfg.style === 0) {
+          v = TetrisAI.evalBoard(pl.b, pl.cleared);
+        } else {
+          a = aiAttack(rules, pl.cleared, mv.ts, pl.pc, core.combo, core.b2b);
+          v = aiAtkTerm(pl.cleared, a, cfg.greed) + TetrisAI.evalBoard2(pl.b, Math.max(0, incoming - a.atk));
+        }
+        if (o.hold) v -= 0.05;
+        cands.push({ o: o, mv: mv, pl: pl, a: a, v: v });
+      }
+    });
+    if (!cands.length) return null;
+    if (cfg.look) {
+      cands.sort(function (p, q) { return q.v - p.v; });
+      cands = cands.slice(0, cfg.look_top);
+      cands.forEach(function (c) {
+        var inc2 = Math.max(0, incoming - (c.a ? c.a.atk : 0));
+        var t1 = cfg.style === 0 ? 0 : aiAtkTerm(c.pl.cleared, c.a, cfg.greed);
+        var best2 = null;
+        var moves2 = aiMoves(c.pl.b, c.o.nxt, spin);
+        for (var j = 0; j < moves2.length; j++) {
+          var pl2 = aiPlace(c.pl.b, moves2[j], c.o.nxt);
+          if (!pl2) continue;
+          var v2;
+          if (cfg.style === 0) {
+            v2 = TetrisAI.evalBoard(pl2.b, pl2.cleared);
+          } else {
+            var a2 = aiAttack(rules, pl2.cleared, moves2[j].ts, pl2.pc, c.a.combo, c.a.b2b);
+            v2 = aiAtkTerm(pl2.cleared, a2, cfg.greed) + TetrisAI.evalBoard2(pl2.b, Math.max(0, inc2 - a2.atk));
+          }
+          if (best2 === null || v2 > best2) best2 = v2;
+        }
+        c.v = t1 + (best2 === null ? -1000 : best2) - (c.o.hold ? 0.05 : 0);
+      });
+    }
+    if (cfg.noise > 0) {
+      cands.forEach(function (c) { c.v += (self.rng.next() * 2 - 1) * cfg.noise; });
+    }
+    cands.sort(function (p, q) { return q.v - p.v; });
+    var pick = cands[0];
+    if (cfg.miss > 0 && cands.length > 1 && this.rng.next() < cfg.miss) {
+      pick = cands[1 + Math.floor(this.rng.next() * Math.min(cfg.miss_top, cands.length - 1))];
+    }
+    if (cfg.jitter > 0) this.cfg.step_ms = Math.round(this.base_ms + (this.rng.next() * 2 - 1) * cfg.jitter);
+    return { hold: pick.o.hold, rot: pick.mv.r, x: pick.mv.x, spin: pick.mv.spin };
+  };
+
+  /** v5.8 호환: 홀드 없이 현재 블록의 {rot, x} */
   TetrisAI.prototype.choosePlacement = function (core) {
     if (!core || !core.active || core.game_over) {
       return { rot: core ? core.rot : 0, x: core ? core.x : 0 };
     }
-    var best = null, bestSc = -1e18, noise = this.cfg.noise;
-    var base = SHAPES[core.piece_index].map(function (row) { return row.slice(); });
-    for (var r = 0; r < 4; r++) {
-      var sh = base.map(function (row) { return row.slice(); });
-      for (var t = 0; t < r; t++) sh = rotateCW(sh);
-      for (var x = -2; x < WIDTH + 2; x++) {
-        if (core.collides(x, core.y, sh)) continue;
-        var y = core.y;
-        while (!core.collides(x, y + 1, sh)) y++;
-        var nb = core.board.map(function (row) { return row.slice(); });
-        var outTop = false;
-        for (var sy = 0; sy < sh.length; sy++) {
-          for (var sx = 0; sx < sh[sy].length; sx++) {
-            var v = sh[sy][sx];
-            if (v) {
-              var ny = y + sy, nx = x + sx;
-              if (ny < 0) outTop = true;
-              else if (ny < HEIGHT && nx >= 0 && nx < WIDTH) nb[ny][nx] = v;
-            }
-          }
-        }
-        if (outTop) continue;
-        var rem = [];
-        for (var ry = 0; ry < HEIGHT; ry++) {
-          var full = true;
-          for (var rx = 0; rx < WIDTH; rx++) { if (!nb[ry][rx]) { full = false; break; } }
-          if (!full) rem.push(nb[ry]);
-        }
-        var cleared = HEIGHT - rem.length;
-        while (rem.length < HEIGHT) rem.unshift(new Array(WIDTH).fill(0));
-        var sc = TetrisAI.evalBoard(rem, cleared);
-        if (noise > 0) sc += (this.rng.next() * 2 - 1) * noise;
-        if (sc > bestSc) { bestSc = sc; best = { rot: r, x: x }; }
-      }
-    }
-    return best || { rot: core.rot, x: core.x };
+    var p = this.plan(core);
+    return p ? { rot: p.rot, x: p.x } : { rot: core.rot, x: core.x };
   };
 
   TetrisAI.prototype.stepCore = function (core) {
     if (!core || !core.active || core.game_over) return null;
-    var pick = this.choosePlacement(core);
+    var pick = this.plan(core);
+    if (!pick) pick = { hold: false, rot: core.rot, x: core.x, spin: 0 };
+    if (pick.hold) {
+      core.hold();
+      if (!core.active || core.game_over) return null;
+    }
     var rotDiff = ((pick.rot - core.rot) % 4 + 4) % 4;
     for (var i = 0; i < rotDiff; i++) core.rotate(1);
     var stepX = pick.x > core.x ? 1 : -1;
     while (core.x !== pick.x) {
       if (!core.move(stepX, 0)) break;
+    }
+    if (pick.spin) {
+      while (core.move(0, 1)) { /* soft drop to the floor */ }
+      core.rotate(pick.spin);
     }
     var info = core.hard_drop();
     if (info && info.rows && info.rows.length) return core.resolve();

@@ -1,12 +1,13 @@
-/* NEON TETRIS v5.9.0-mobile — net_v5.8.js
+/* NEON TETRIS v5.10.1-mobile — net_v5.8.js
  *
  * Online P2P multiplayer over MQTT 3.1.1 over WebSocket, 100% wire-compatible
- * with PC tetris_net.py (OnlineNet v5.9.0, topic root "neontetris_online_v2"):
+ * with PC tetris_net.py (OnlineNet v5.10.1, topic root "neontetris_online_v2"):
  *   {root}/{code}/ctrl          room control (JOIN/JOIN_OK/JOIN_FAIL/STATE/SYNC/
  *                               READY/ROLE_REQ/ROLE_FAIL/KIND/RULES/START/DEAD/
- *                               HOST_TRANSFER/OFFLINE/RECONNECTED/LEAVE/CHAT)
+ *                               HOST_TRANSFER/OFFLINE/RECONNECTED/LEAVE/CHAT/BG_REQ)
  *   {root}/{code}/atk/{cid}     direct attacks (up to 500 for Puyo chains)
  *   {root}/{code}/b/{cid}       9-field board snapshots (k: "t" | "p")
+ *   {root}/{code}/bg/{cid}      on-demand board background JPEG (BG reply to a /ctrl BG_REQ)
  *
  * Includes: pure-JS sync SHA-256 room password hash, host auto/manual transfer,
  * 12s reconnect grace + SYNC + pending attack flush, O8/O11/O12 guards,
@@ -24,11 +25,12 @@
   var MQTT_WS_PATH = "/mqtt";
   var MQTT_KEEPALIVE = 30;
   var MQTT_ROOT = "neontetris_online_v2";
-  var VERSION = "5.10.0";
-  var MAX_PLAYERS = 20;
+  var VERSION = "5.10.1";
+  var MAX_PLAYERS = 40;            // PC tetris_net.py MAX_PLAYERS 와 동일 (관전자 제외)
   var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   var BOARD_KEYS = ["b", "pi", "r", "x", "y", "sc", "ln", "inc", "k"];
   var VALID_KINDS = { t: true, p: true };
+  var MAX_MEMBERS = 256;           // 스냅샷 멤버 상한 (참가자 40 + 관전자; PC 는 관전자 수 제한 없음)
   var MAX_ATTACK_LINES = 500;
   var MAX_BG_B64 = 24576;
   var B64_RE = /^[A-Za-z0-9+/=]+$/;
@@ -679,7 +681,7 @@
     }
     if (Array.isArray(st.members)) {
       var nm = {};
-      for (var i = 0; i < st.members.length && i < MAX_PLAYERS * 2; i++) {
+      for (var i = 0; i < st.members.length && i < MAX_MEMBERS; i++) {
         var m = st.members[i];
         if (!isObj(m)) continue;
         var c = cleanCid(m.cid), id = cleanNick(m.id);
@@ -693,6 +695,18 @@
         };
       }
       if (Object.keys(nm).length) {
+        // 내 준비 상태는 내가 권위: READY 발행 직후 도착한 (그 이전 시점의) STATE 스냅샷이
+        // 내 ready 를 되돌리지 않도록 대기실·역할 불변일 때는 로컬 값을 유지 (PC apply_state 와 동일)
+        var mine = this.members[this.cid];
+        if (mine && hasOwn(nm, this.cid) && !this.inGame && !st.in_game &&
+            cleanCid(st.host_cid) !== this.cid && nm[this.cid].spec === !!mine.spec &&
+            nm[this.cid].ready !== !!mine.ready) {
+          nm[this.cid].ready = !!mine.ready;
+          // 다른 피어도 같은 낡은 스냅샷을 받았을 수 있으니 내 ready 를 다시 알림 (수렴 보장)
+          if (this._onlineJoined) {
+            this._mqPublish(this.topicRoot + "/ctrl", { type: "READY", cid: this.cid, ready: !!mine.ready });
+          }
+        }
         this.members = nm;
         var self = this;
         Object.keys(this.offlineDeadlines).forEach(function (c) {
@@ -1304,6 +1318,8 @@
     if (!scid || scid === this.cid) return;
     var m = this.members[scid];
     if (!m) return;
+    // SYNC 담당은 복귀자를 아직 오프라인으로 본 상태에서 결정 (방장 본인 복귀 시에도 최선임이 SYNC → 놓친 RESULT 복구)
+    var responder = this._isSyncResponder();
     m.offline = false;
     delete this.offlineDeadlines[scid];
     // Flush queued attacks for this peer
@@ -1316,7 +1332,7 @@
     }
     this.emit("PLAYER_RECONNECTED", { id: m.id });
     this._emitPlayers();
-    if (this._isSyncResponder()) {
+    if (responder) {
       this._mqPublish(root + "/ctrl", {
         type: "SYNC", cid: this.cid, target_cid: scid, state: this.stateSnapshot()
       });
@@ -1352,7 +1368,9 @@
       });
       this.lastResult = { winner: winner, ranking: ranking };
       this.emit("RESULT", this.lastResult);
-      this._electHost("match_end");
+      // PC mark_dead 와 동일: 방장이 '퇴장'한 경우에만 즉시 승계. 방장이 오프라인(재접속 유예 중)이면
+      // 유예 만료(워치독) 때 승계 → PC/모바일 피어가 같은 시점에 같은 방장을 고름 (split-brain 방지)
+      if (!hasOwn(this.members, this.hostCid)) this._electHost("match_end");
       this._emitPlayers();
     }
   };
@@ -1515,13 +1533,14 @@
     this.myBgB64 = b64 ? validateBgB64(b64) : "";
   };
 
+  // 반환값: BG_REQ를 실제로 발행했으면 true (호출측이 실패 시 재시도 판단에 사용)
   NP.requestBg = function (targetNick) {
-    if (!this.connected || !this.inGame || !targetNick || targetNick === this.nickname) return;
+    if (!this.connected || !this.inGame || !targetNick || targetNick === this.nickname) return false;
     var tcid = this._cidByNick(targetNick);
-    if (!tcid || tcid === this.cid) return;
-    this._mqPublish(this.topicRoot + "/ctrl", {
+    if (!tcid || tcid === this.cid) return false;
+    return this._mqPublish(this.topicRoot + "/ctrl", {
       type: "BG_REQ", cid: this.cid, target_cid: tcid, match_id: this.matchId
-    });
+    }) !== false;
   };
 
   NP.sendBoard = function (snap) {

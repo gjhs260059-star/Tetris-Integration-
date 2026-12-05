@@ -1,5 +1,5 @@
-/* NEON TETRIS v5.10.0-mobile — test_net_v5.8.js
- * Comprehensive in-memory MQTT broker test suite for net_v5.8.js (PC OnlineNet v5.10.0 parity).
+/* NEON TETRIS v5.10.1-mobile — test_net_v5.8.js
+ * Comprehensive in-memory MQTT broker test suite for net_v5.8.js (PC OnlineNet v5.10.1 parity).
  */
 "use strict";
 const assert = require("assert");
@@ -105,10 +105,19 @@ class FakeBroker {
     }
   }
   _deliver(topic, payload) {
-    const pkt = U.Codec.publish(topic, payload);
-    for (const c of Array.from(this.clients)) {
-      if (c.readyState === 1 && c.subs.has(topic)) c._push(pkt);
-    }
+    // FIFO, non-reentrant like a real broker: a publish made while handling a delivery is queued
+    // behind the deliveries already in flight (keeps per-subscriber ordering realistic)
+    (this._q = this._q || []).push([topic, U.Codec.publish(topic, payload)]);
+    if (this._busy) return;
+    this._busy = true;
+    try {
+      while (this._q.length) {
+        const [t, pkt] = this._q.shift();
+        for (const c of Array.from(this.clients)) {
+          if (c.readyState === 1 && c.subs.has(t)) c._push(pkt);
+        }
+      }
+    } finally { this._busy = false; }
   }
 }
 
@@ -129,9 +138,9 @@ test("N1: hashPw matches Node/Python SHA-256('nt_pw:' + p)[:24] + verOk", async 
     const expected = trimmed ? crypto.createHash("sha256").update("nt_pw:" + trimmed, "utf8").digest("hex").slice(0, 24) : "";
     assert.strictEqual(U.hashPw(pw), expected, "Mismatch for: " + pw);
   }
-  assert.strictEqual(U.verOk("5.10.0"), true);
+  assert.strictEqual(U.verOk("5.10.1"), true);
   assert.strictEqual(U.verOk("5.10.9"), true);
-  assert.strictEqual(U.verOk("5.10.0-mobile"), true);
+  assert.strictEqual(U.verOk("5.10.1-mobile"), true);
   assert.strictEqual(U.verOk("5.9.0"), false);
   assert.strictEqual(U.verOk("5.4-mobile"), false);
 });
@@ -370,6 +379,52 @@ test("N7: BG_REQ -> BG sharing, opt-in guard, JPEG validation, rate limit, reset
   assert.strictEqual(drain(s).filter((e) => e.type === "BG").length, 1);
 
   h.leave(true); g.leave(true); s.leave(true);
+});
+
+test("N8: stale STATE keeps own ready (+READY re-announce), host offline at match end: no election, RESULT via SYNC", async () => {
+  const br = new FakeBroker();
+  const mk = (n) => { const x = new NT.NetworkManager({ transport: br.transport(), watchdogStepMs: 40, graceMs: 3000 }); x.nickname = n; return x; };
+  const h = mk("H"), a = mk("A"), b = mk("B");
+  const code = h.startOnlineHost("R8").msg;
+  await wait(20);
+  a.connectOnline(code); await wait(30);
+  b.connectOnline(code); await wait(30);
+
+  // A readies, then a STATE snapshot taken before A's READY arrived (A not ready) reaches A and B
+  const stale = JSON.parse(JSON.stringify(h.stateSnapshot()));
+  a.toggleReady(); await wait(20);
+  assert.strictEqual(h.members[a.cid].ready, true);
+  h._mqPublish(h.topicRoot + "/ctrl", { type: "STATE", cid: h.cid, state: stale });
+  await wait(30);
+  assert.strictEqual(a.members[a.cid].ready, true, "own ready must survive a stale STATE");
+  assert.strictEqual(a.isReady, true);
+  assert.strictEqual(b.members[a.cid].ready, true, "READY re-announce converges third parties");
+  assert.strictEqual(h.members[a.cid].ready, true);
+
+  b.toggleReady(); await wait(20);
+  assert.strictEqual(h.startGame(NT.DEFAULT_RULES, {}).ok, true);
+  await wait(25);
+  drain(h); drain(a); drain(b);
+
+  // host drops (LWT) and is still offline when the match ends
+  h.mq.ws.dropAbrupt();
+  await wait(30);
+  a.reportDead(); await wait(20);
+  b.reportDead(); await wait(30);
+  for (const p of [a, b]) {
+    const ev = drain(p);
+    assert.ok(ev.some((e) => e.type === "RESULT" && e.winner === "H"));
+    assert.ok(!ev.some((e) => e.type === "HOST_CHANGED"), "no election while the host is only offline (PC parity)");
+    assert.strictEqual(p.hostCid, h.cid);
+  }
+  // host comes back (MiniMqtt 1s backoff): the senior online peer answers with SYNC -> host gets the missed RESULT
+  await wait(1200);
+  assert.strictEqual(h.isHost, true);
+  const hev = drain(h);
+  assert.ok(hev.some((e) => e.type === "RECONNECTED"));
+  assert.ok(hev.some((e) => e.type === "RESULT" && e.winner === "H"), "reconnected host receives missed RESULT via SYNC");
+  assert.strictEqual(h.inGame, false);
+  h.leave(true); a.leave(true); b.leave(true);
 });
 
 (async () => {

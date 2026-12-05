@@ -47,11 +47,13 @@
     5: ["#9AA3B8", "#E6ECF8", "#4A5264"]
   };
 
+  // PuyoAI 난이도 (PC puyo.py PUYO_AI_LEVELS 와 동일).
+  // 측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 · 방해뿌요/분 25 / 110 / 300 / 390 · 최대 연쇄 2.5 / 4 / 6 / 8
   var AI_LEVELS = {
-    "초급": { step_ms: 580, noise: 45.0 },
-    "중급": { step_ms: 340, noise: 16.0 },
-    "상급": { step_ms: 200, noise: 4.0 },
-    "마스터": { step_ms: 115, noise: 0.0 }
+    "초급": { step_ms: 1650, jitter: 450, noise: 30.0, miss: 0.12, miss_top: 4, style: 0, fire: 1, pot_w: 0 },
+    "중급": { step_ms: 1000, jitter: 250, noise: 20.0, miss: 0.08, miss_top: 3, style: 1, fire: 2, pot_w: 15 },
+    "상급": { step_ms: 600, jitter: 120, noise: 6.0, miss: 0.02, miss_top: 3, style: 1, fire: 5, pot_w: 40 },
+    "마스터": { step_ms: 380, jitter: 50, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 8, pot_w: 45 }
   };
 
   function makeRng(seed) {
@@ -574,11 +576,18 @@
   };
 
   // ==========================================================
-  // PuyoAI (4 tiers matching PC PuyoAI)
+  // PuyoAI (PC puyo.py PuyoAI 와 4단계 난이도·파라미터·알고리즘 동일)
+  //   step_ms ± jitter : 한 쌍당 생각+조작 시간 → 초당 쌍 ≈ 1000 / step_ms
+  //   noise / miss     : 평가 흔들림 / miss 확률로 2~(miss_top+1)위 수 선택
+  //   style 0          : 보이는 대로 바로 터뜨림 (PC v5.9 평가식)
+  //   style 1          : 연쇄 잠재력(한 색을 1~2개 더 놓으면 몇 연쇄?)을 쌓고,
+  //                      fire 연쇄 이상이거나 위험할 때만 발화
   // ==========================================================
   function PuyoAI(level, seed) {
     this.level = AI_LEVELS[level] ? level : "중급";
-    this.cfg = AI_LEVELS[this.level];
+    // per-instance copy: step_ms is re-rolled (± jitter) after every move; the controller reads cfg.step_ms
+    this.cfg = Object.assign({}, AI_LEVELS[this.level]);
+    this.base_ms = this.cfg.step_ms;
     this.rng = makeRng((seed || Date.now()) >>> 0);
   }
 
@@ -595,6 +604,137 @@
     return c;
   };
 
+  function aiDrop(board, x, col) {
+    for (var y = PUYO_TOTAL_H - 1; y >= 0; y--) {
+      if (board[y][x] === 0) { board[y][x] = col; return y; }
+    }
+    return -1;
+  }
+
+  function aiGravity(board) {
+    for (var x = 0; x < PUYO_W; x++) {
+      var w = PUYO_TOTAL_H - 1;
+      for (var y = PUYO_TOTAL_H - 1; y >= 0; y--) {
+        var c = board[y][x];
+        if (c !== 0) {
+          if (y !== w) { board[w][x] = c; board[y][x] = 0; }
+          w -= 1;
+        }
+      }
+    }
+  }
+
+  /** same groups as PuyoCore.findGroups */
+  function aiFind(board) {
+    var seen = [];
+    for (var vy = 0; vy < PUYO_TOTAL_H; vy++) seen.push([false, false, false, false, false, false]);
+    var groups = [];
+    for (var y = DEAD_ROW; y < PUYO_TOTAL_H; y++) {
+      for (var x = 0; x < PUYO_W; x++) {
+        var col = board[y][x];
+        if (col === 0 || col === OJAMA_COLOR || seen[y][x]) continue;
+        var comp = [[x, y]], head = 0;
+        seen[y][x] = true;
+        while (head < comp.length) {
+          var cx = comp[head][0], cy = comp[head][1];
+          head++;
+          for (var d = 0; d < 4; d++) {
+            var nx = cx + DIR_OFFSETS[d][0], ny = cy + DIR_OFFSETS[d][1];
+            if (nx >= 0 && nx < PUYO_W && ny >= DEAD_ROW && ny < PUYO_TOTAL_H &&
+                !seen[ny][nx] && board[ny][nx] === col) {
+              seen[ny][nx] = true;
+              comp.push([nx, ny]);
+            }
+          }
+        }
+        if (comp.length >= 4) groups.push([col, comp]);
+      }
+    }
+    return groups;
+  }
+
+  /** size of the same-colour group touching (x, y) (visible rows only) */
+  function aiGroupSize(board, x, y) {
+    var col = board[y][x], seen = {}, st = [[x, y]], n = 0;
+    seen[y * PUYO_W + x] = true;
+    while (st.length) {
+      var p = st.pop();
+      n++;
+      for (var d = 0; d < 4; d++) {
+        var nx = p[0] + DIR_OFFSETS[d][0], ny = p[1] + DIR_OFFSETS[d][1];
+        if (nx >= 0 && nx < PUYO_W && ny >= DEAD_ROW && ny < PUYO_TOTAL_H &&
+            !seen[ny * PUYO_W + nx] && board[ny][nx] === col) {
+          seen[ny * PUYO_W + nx] = true;
+          st.push([nx, ny]);
+        }
+      }
+    }
+    return n;
+  }
+
+  /** run the whole chain in place (same pop / ojama / gravity rules as PuyoCore) -> {chains, score} */
+  function aiResolve(board) {
+    var chains = 0, score = 0;
+    while (true) {
+      var gr = aiFind(board);
+      if (!gr.length) break;
+      chains += 1;
+      score += calcScore(gr, chains).gained;
+      var popped = [];
+      for (var i = 0; i < gr.length; i++) {
+        var comp = gr[i][1];
+        for (var j = 0; j < comp.length; j++) { board[comp[j][1]][comp[j][0]] = 0; popped.push(comp[j]); }
+      }
+      for (var k = 0; k < popped.length; k++) {
+        for (var d = 0; d < 4; d++) {
+          var nx = popped[k][0] + DIR_OFFSETS[d][0], ny = popped[k][1] + DIR_OFFSETS[d][1];
+          if (nx >= 0 && nx < PUYO_W && ny >= DEAD_ROW && ny < PUYO_TOTAL_H && board[ny][nx] === OJAMA_COLOR) {
+            board[ny][nx] = 0;
+          }
+        }
+      }
+      aiGravity(board);
+    }
+    return { chains: chains, score: score };
+  }
+
+  /** chain potential: best chain started by adding 1-2 puyos of a neighbouring colour on any column */
+  function aiPotential(board) {
+    var best = 0;
+    for (var x = 0; x < PUYO_W; x++) {
+      var ty = -1;
+      for (var y = PUYO_TOTAL_H - 1; y >= DEAD_ROW; y--) {
+        if (board[y][x] === 0) { ty = y; break; }
+      }
+      if (ty <= DEAD_ROW) continue;
+      var tried = [false, false, false, false, false, false];
+      var nb = [[x - 1, ty], [x + 1, ty], [x, ty + 1]];
+      for (var i = 0; i < 3; i++) {
+        var nx = nb[i][0], ny = nb[i][1];
+        if (nx < 0 || nx >= PUYO_W || ny >= PUYO_TOTAL_H) continue;
+        var c = board[ny][nx];
+        if (c === 0 || c === OJAMA_COLOR || tried[c]) continue;
+        tried[c] = true;
+        board[ty][x] = c;
+        var size = aiGroupSize(board, x, ty), added = 1;
+        if (size < 4 && ty - 1 > DEAD_ROW) {
+          board[ty - 1][x] = c;
+          added = 2;
+          size = aiGroupSize(board, x, ty);
+        }
+        if (size >= 4) {
+          var b2 = board.map(function (r) { return r.slice(); });
+          var n = aiResolve(b2).chains;
+          if (n > best) best = n;
+        }
+        board[ty][x] = 0;
+        if (added === 2) board[ty - 1][x] = 0;
+      }
+    }
+    return best;
+  }
+
+  /** style 0 (초급): PC v5.9 평가식 그대로 */
   PA._evalBoard = function (board, chainScore, chains) {
     var heights = [], adjSame = 0;
     for (var x = 0; x < PUYO_W; x++) {
@@ -622,31 +762,70 @@
             - maxH * 7.5 - col2H * 14.0 - bump * 2.5 - deathPen);
   };
 
+  /** style 1 (중급~마스터): 연쇄 쌓기형 */
+  PA._evalBuild = function (board, chainScore, chains, incoming, div) {
+    var cfg = this.cfg;
+    var heights = [], adjSame = 0, ojama = 0;
+    for (var x = 0; x < PUYO_W; x++) {
+      var h = 0;
+      for (var y = DEAD_ROW; y < PUYO_TOTAL_H; y++) {
+        var col = board[y][x];
+        if (col !== 0) {
+          if (h === 0) h = PUYO_TOTAL_H - y;
+          if (col !== OJAMA_COLOR) {
+            if (x + 1 < PUYO_W && board[y][x + 1] === col) adjSame += 1;
+            if (y + 1 < PUYO_TOTAL_H && board[y + 1][x] === col) adjSame += 1;
+          } else {
+            ojama += 1;
+          }
+        }
+      }
+      heights.push(h);
+    }
+    var maxH = 0, bump = 0;
+    for (var i = 0; i < heights.length; i++) {
+      if (heights[i] > maxH) maxH = heights[i];
+      if (i + 1 < heights.length) bump += Math.abs(heights[i] - heights[i + 1]);
+    }
+    var col2H = heights[SPAWN_X] || 0;
+    var deathPen = board[DEAD_ROW][SPAWN_X] !== 0 ? 1000.0 : 0.0;
+    var danger = incoming >= 12 || maxH >= 9 || col2H >= 8;
+    var fireV = 0;
+    if (chains > 0) {
+      if (chains >= cfg.fire || danger) fireV = chains * 80.0 + chainScore * 0.04;
+      else fireV = -30.0 * chains;
+      fireV += Math.min(incoming, Math.floor(chainScore / div)) * 20.0;
+    }
+    var pot = aiPotential(board);
+    return (fireV + pot * cfg.pot_w + adjSame * 6.0 - bump * 3.0 - col2H * 10.0
+            - Math.max(0, maxH - 9) * 25.0 - ojama * 4.0 - deathPen);
+  };
+
   PA.choosePlacement = function (core) {
     if (!core.active || core.game_over) return [core.px, core.pdir];
-    var best = null, bestSc = -1e18;
-    var noise = this.cfg.noise;
+    var cfg = this.cfg, cands = [];
     for (var d = 0; d < 4; d++) {
       for (var x = 0; x < PUYO_W; x++) {
-        var sim = this._clone(core);
-        if (!sim._pairFits(x, DEAD_ROW, d)) continue;
-        sim.px = x; sim.py = DEAD_ROW; sim.pdir = d;
-        while (sim.gravityStep()) {}
-        sim.lockPair();
-        var cScore = 0, chains = 0;
-        while (true) {
-          var gr = sim.findGroups();
-          if (!gr.length) break;
-          var r = sim.clearGroups(gr, 0);
-          if (r) { cScore += r.gained; chains += 1; }
-          sim.applyGravity();
-        }
-        var sc = this._evalBoard(sim.board, cScore, chains);
-        if (noise > 0) sc += (this.rng() * 2 - 1) * noise;
-        if (sc > bestSc) { bestSc = sc; best = [x, d]; }
+        if (!core._pairFits(x, DEAD_ROW, d)) continue;
+        var b = core.board.map(function (r) { return r.slice(); });
+        var cx = x + DIR_OFFSETS[d][0];
+        if (d === 2) { aiDrop(b, cx, core.c_color); aiDrop(b, x, core.p_color); }
+        else { aiDrop(b, x, core.p_color); aiDrop(b, cx, core.c_color); }
+        var r = aiResolve(b);
+        var sc = cfg.style === 0 ? this._evalBoard(b, r.score, r.chains)
+          : this._evalBuild(b, r.score, r.chains, core.incoming, core.puyo_div);
+        if (cfg.noise > 0) sc += (this.rng() * 2 - 1) * cfg.noise;
+        cands.push({ x: x, d: d, v: sc });
       }
     }
-    return best || [core.px, core.pdir];
+    if (cfg.jitter > 0) this.cfg.step_ms = Math.round(this.base_ms + (this.rng() * 2 - 1) * cfg.jitter);
+    if (!cands.length) return [core.px, core.pdir];
+    cands.sort(function (p, q) { return q.v - p.v; });
+    var pick = cands[0];
+    if (cfg.miss > 0 && cands.length > 1 && this.rng() < cfg.miss) {
+      pick = cands[1 + Math.floor(this.rng() * Math.min(cfg.miss_top, cands.length - 1))];
+    }
+    return [pick.x, pick.d];
   };
 
   PA.stepCore = function (core) {
@@ -672,7 +851,7 @@
   };
 
   NT.Puyo = {
-    VERSION: "5.10.0",
+    VERSION: "5.10.1",
     W: PUYO_W, VISIBLE_H: PUYO_VISIBLE_H, TOTAL_H: PUYO_TOTAL_H,
     SPAWN_X: SPAWN_X, DEAD_ROW: DEAD_ROW, NUM_COLORS: NUM_COLORS, OJAMA_COLOR: OJAMA_COLOR,
     DIR_OFFSETS: DIR_OFFSETS, ALL_CLEAR_BONUS: ALL_CLEAR_BONUS,

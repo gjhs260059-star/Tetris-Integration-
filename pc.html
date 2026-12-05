@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<!-- NEON TETRIS v5.10.1 — pc.html: PC(Python) 버전 안내 및 다운로드 랜딩 페이지 -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14151F">
+<title>NEON TETRIS PC</title>
+<style>
+  :root {
+    --bg: #14151F; --panel: #1E2033; --text: #E6E6FF; --muted: #9A9CC0;
+    --cyan: #00F5FF; --pink: #FF2E9A; --line: #2F3150;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    line-height: 1.6; padding: 0 16px;
+    background-image: radial-gradient(circle at 15% 10%, rgba(0,245,255,.08), transparent 40%),
+                      radial-gradient(circle at 85% 90%, rgba(255,46,154,.08), transparent 40%);
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 56px 0 72px; }
+  .ver {
+    position: fixed; top: 12px; right: 16px; font: 700 12px/1 monospace;
+    color: var(--cyan); letter-spacing: .08em; text-shadow: 0 0 6px rgba(0,245,255,.6);
+  }
+  h1 {
+    font-size: clamp(34px, 8vw, 56px); margin: 0 0 8px; letter-spacing: .06em;
+    color: var(--cyan); text-shadow: 0 0 12px rgba(0,245,255,.7), 0 0 28px rgba(0,245,255,.35);
+  }
+  h1 span { color: var(--pink); text-shadow: 0 0 12px rgba(255,46,154,.7); }
+  .lead { color: var(--muted); margin: 0 0 32px; }
+  h2 {
+    font-size: 18px; margin: 36px 0 12px; color: var(--pink);
+    text-shadow: 0 0 8px rgba(255,46,154,.5);
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px 20px; box-shadow: 0 0 18px rgba(0,245,255,.06);
+  }
+  .btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+  .btn {
+    display: inline-block; padding: 12px 18px; border-radius: 10px; text-decoration: none;
+    font-weight: 700; border: 2px solid var(--cyan); color: var(--cyan);
+    background: transparent; box-shadow: 0 0 12px rgba(0,245,255,.25) inset, 0 0 10px rgba(0,245,255,.2);
+  }
+  .btn:hover, .btn:focus-visible { background: rgba(0,245,255,.12); outline: none; }
+  .btn.pink { border-color: var(--pink); color: var(--pink); box-shadow: 0 0 10px rgba(255,46,154,.2); }
+  .btn.pink:hover, .btn.pink:focus-visible { background: rgba(255,46,154,.12); }
+  ol { padding-left: 22px; margin: 0; }
+  li { margin: 8px 0; }
+  code {
+    background: #0C0D16; color: var(--cyan); padding: 2px 7px; border-radius: 6px;
+    font-family: Consolas, "SFMono-Regular", monospace; font-size: .95em; word-break: break-all;
+  }
+  .note { color: var(--muted); font-size: 14px; margin-top: 10px; }
+  a.plain { color: var(--cyan); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; text-align: center; }
+  @media (max-width: 480px) {
+    .btns .btn { flex: 1 1 100%; text-align: center; }
+  }
+</style>
+</head>
+<body>
+<div class="ver">v5.10.1</div>
+<main class="wrap">
+  <h1>NEON <span>TETRIS</span></h1>
+  <p class="lead">PC 버전 (Python · Tkinter) 으로 즐기는 네온 사이버펑크 테트리스예요. 뿌요뿌요 · 온라인 대전 · AI 대전 · 오프라인 싱글을 지원해요.</p>
+
+  <h2>① 다운로드</h2>
+  <div class="card">
+    <div class="btns">
+      <a class="btn" href="https://raw.githubusercontent.com/gjhs260059-star/Tetris-Integration-/main/launcher.py" download="launcher.py">launcher.py 받기</a>
+      <a class="btn" href="https://raw.githubusercontent.com/gjhs260059-star/Tetris-Integration-/main/launcher_config.json" download="launcher_config.json">launcher_config.json 받기</a>
+      <a class="btn pink" href="https://github.com/gjhs260059-star/Tetris-Integration-/archive/refs/heads/main.zip">전체 압축파일 (zip)</a>
+    </div>
+    <p class="note">파일이 바로 저장되지 않고 화면에 열리면, 내용을 전부 선택해서 메모장에 붙여 넣고 <code>launcher.py</code> / <code>launcher_config.json</code> 이름으로 저장하거나 zip 을 받아 주세요.</p>
+  </div>
+
+  <h2>② 실행 방법</h2>
+  <div class="card">
+    <ol>
+      <li><a class="plain" href="https://www.python.org/downloads/" target="_blank" rel="noopener">python.org</a> 에서 <b>Python 3</b> 을 설치해요. (설치 화면의 “Add python.exe to PATH” 를 체크해 주세요.)</li>
+      <li>받은 파일들을 <b>같은 폴더</b>에 넣어요.</li>
+      <li>그 폴더에서 <code>python launcher.py</code> 를 실행해요.</li>
+      <li>런처가 <code>tetris.py</code>, <code>tetris_net.py</code>, <code>puyo.py</code> 를 자동으로 받거나 업데이트한 뒤 게임을 시작해요.</li>
+    </ol>
+  </div>
+
+  <h2>③ 모바일과 함께 하기</h2>
+  <div class="card">
+    <p style="margin:0">PC 와 모바일은 <b>같은 방 코드</b>로 온라인에서 함께 대전할 수 있어요. 한 명이 방을 만들고 코드를 공유하면, 다른 기기에서 그 코드로 입장하면 돼요.</p>
+  </div>
+
+  <h2>④ 설치 없이 바로 하기</h2>
+  <div class="card">
+    <div class="btns">
+      <a class="btn" href="tetris_mobile_v5.8.html?m=1">브라우저에서 바로 하기</a>
+    </div>
+    <p class="note">키보드로 조작할 수 있어요. 설치 없이 브라우저에서 바로 실행돼요.</p>
+  </div>
+
+  <footer>NEON TETRIS v5.10.1 · 기기에 맞는 화면으로 자동 전환을 되돌리려면 <a class="plain" href="index.html?auto=1">여기</a>를 눌러 주세요.</footer>
+</main>
+</body>
+</html>

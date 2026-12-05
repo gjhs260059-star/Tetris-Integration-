@@ -38,11 +38,13 @@
     if (!/^wss?:\/\/[A-Za-z0-9.\-]+(:\d{1,5})?(\/[A-Za-z0-9._~\/-]*)?$/.test(url)) return;
     brokerOverride = url;
     var old = NT.Net;
-    NT.Net = new NT.NetworkManager({ transport: function (o) { o.url = url; return new NT.MiniMqtt(o); } });
+    // opts.url 로 브로커 지정 (opts.transport 는 WebSocket 팩토리 자리 — MiniMqtt 를 넘기면 연결 불가)
+    NT.Net = new NT.NetworkManager({ url: url });
     NT.Net.nickname = old.nickname;
-    NT.Net.installLifecycle(global, doc);
   })();
   var net = NT.Net;
+  // 앱 복귀(visibilitychange)/온라인 복구 시 즉시 링크 점검(wake), pagehide 시 정리 — 기본 브로커에도 적용
+  if (typeof net.installLifecycle === "function") net.installLifecycle(global, doc);
 
   // ---------------- state (tetris.py Tetris.__init__ multiplayer fields) ----------------
   var settings = UI.settings;
@@ -405,7 +407,7 @@
     var cb = mk("div", "codeBtns", null, box);
     btn(cb, "📋 코드 복사", copyCode, "small");
     if (global.navigator && global.navigator.share) btn(cb, "📤 공유", shareCode, "small");
-    note(body, host ? "친구에게 방 코드를 알려 주세요 · PC v5.10.0과 크로스플레이 가능"
+    note(body, host ? "친구에게 방 코드를 알려 주세요 · PC v5.10.x와 크로스플레이 가능"
                     : "방장이 시작할 때까지 '준비 완료'를 눌러 주세요.", "cyant");
     refs.count = mk("div", "mcount", "", body);
     if (host) {
@@ -869,6 +871,10 @@
     r.stop_repeat();
     r.clock.stop();
     r.clock_locked = true;
+    // tetris.py draw_spectate: the board shows the watched player (no ELIMINATED card for a spectator)
+    r.spectating = true;
+    r.spec_dead = (dead || []).indexOf(me()) >= 0;
+    r.spec_title = r.spec_dead ? "💀 탈락" : "👁 관전 중";
     r.status = "👁 관전 중 — ◀/▶ 또는 상대 보드 탭으로 전환";
     updateAlive();
     updateModeWidgets();
@@ -1176,8 +1182,7 @@
     if (!aiVs.active && net.connected && st.netInMatch &&
         settings.bg_opts && settings.bg_opts.show_opp_bg &&
         nick && !st.specBgRequested.has(nick)) {
-      st.specBgRequested.add(nick);
-      net.requestBg(nick);
+      if (net.requestBg(nick)) st.specBgRequested.add(nick);
     }
     drawSpec();
   }
@@ -1271,6 +1276,9 @@
     r.status = "🏆 승리! 마지막 생존자예요!";
     UI.play("record");
     UI.fx.record(UI.cell, UI.theme);
+    // the record banner (y 0.36) would sit on the VICTORY! card (0.22-0.78): move it below the card
+    var fxTexts = UI.fx.texts;
+    if (fxTexts && fxTexts.length) fxTexts[fxTexts.length - 1].y = 0.88;
     UI.setTrack(null);
     dirty();
     UI.scheduleResults(3000);
@@ -1284,6 +1292,8 @@
     updateSurrenderBtn();
     var ranking = ev.ranking || [];
     if (st.spectator) {
+      var sr = runner();
+      if (sr && sr.spectating) { sr.spec_title = "대전 종료 · 우승 " + (ev.winner || "없음"); sr.spec_over = true; }
       setStatus("대전 종료! 우승: " + (ev.winner || "없음") + " (4초 후 대기실로 이동)");
       clearTimeout(st.specReturnTimer);
       st.specReturnTimer = setTimeout(function () {

@@ -634,9 +634,23 @@
     }
   }
 
+  /** spectator (joined mid-game, or a Puyo player knocked out): tetris.py draw_spectate —
+   *  the main board shows the watched player's board, never the GAME OVER / ELIMINATED card */
+  function spectating() { return !!(runner && runner.spectating); }
+  function drawSpectateMain(g) {
+    var c = cell, w = W * c;
+    paintSpec(g, c, c * 0.6);
+    var label = runner.spec_title || "👁 관전 중";
+    if (spec.name && !runner.spec_over) label += "  ·  " + spec.name;
+    g.fillStyle = "rgba(8,8,20,0.72)";
+    g.fillRect(0, 0, w, c * 1.1);
+    text(g, label, w / 2, c * 0.55, runner.spec_dead ? th.C_PINK : th.C_CYAN, c * 0.48);
+  }
+
   function drawBoard() {
     var g = ctx, c = cell, core = runner ? runner.core : null;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (spectating()) { drawSpectateMain(g); return; }
     drawBoardCore(g, core, c, runner && runner.animating ? [runner.clearing, runner.anim_step] : null, bgCanvas);
     if (!core) return;
     drawGauge(g, core, c);
@@ -680,7 +694,7 @@
     var hw = el.holdCv.width / dpr, hh = el.holdCv.height / dpr;
     hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hctx.clearRect(0, 0, hw, hh);
-    if (!core) return;
+    if (!core || spectating()) return;          // tetris.py: no NEXT / HOLD for a spectator
     var slot = nh / NT.NEXT_COUNT;
     core.queue.slice(0, NT.NEXT_COUNT).forEach(function (idx, i) {
       drawMini(nctx, idx, nw, slot, Math.round(i * slot), mcell, false);
@@ -739,24 +753,29 @@
   };
 
   function drawSpec() {
+    if (spectating()) dirty = true;             // the main board mirrors the watched player too
     if (!spec.visible) return;
-    var g = sctx, c = scell;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    paintSpec(sctx, scell, 11);
+  }
+
+  /** paint the watched player's board (spec.data) into g at cell size c (side panel or main board) */
+  function paintSpec(g, c, fontPx) {
     g.fillStyle = th.C_BG;
     g.fillRect(0, 0, W * c, H * c);
     var d = spec.data;
+    var hasOppBg = !!(settings.bg_opts && settings.bg_opts.show_opp_bg &&
+                      spec.bgImg && spec.bgImg.complete && spec.bgImg.naturalWidth > 0);
     if (!d) {
       if (hasOppBg) g.drawImage(spec.bgImg, 0, 0, W * c, H * c);
-    drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
+      drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
       g.fillStyle = th.C_CYAN;
-      g.font = "bold 11px " + getComputedStyle(doc.body).fontFamily;
+      g.font = "bold " + Math.round(fontPx) + "px " + getComputedStyle(doc.body).fontFamily;
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.fillText("대기 중...", W * c / 2, H * c / 2);
       return;
     }
-    var hasOppBg = !!(settings.bg_opts && settings.bg_opts.show_opp_bg &&
-                      spec.bgImg && spec.bgImg.complete && spec.bgImg.naturalWidth > 0);
     if (d.k === "p") {
       var PW = 6, PH = 12;
       var pc = Math.max(4, Math.floor(Math.min((W * c) / PW, (H * c) / PH)));
@@ -834,7 +853,8 @@
   function updateLabels() {
     if (!runner) return;
     var core = runner.core, mode = runner.mode;
-    var score = num(core.score);
+    var specMode = spectating();
+    var score = specMode ? "-" : num(core.score);
     if (score !== lastScore) { el.vScore.textContent = score; lastScore = score; }
     var title = mode === "sprint" ? "SPRINT" : mode === "multi" ? "VERSUS" : "TETRIS";
     if (title !== lastMode) { el.vMode.textContent = title; lastMode = title; }
@@ -845,14 +865,14 @@
       lines = Math.min(core.lines, SPRINT_LINES) + " / " + SPRINT_LINES;
     } else if (mode === "multi") {
       best = runner.alive_text || "-";          // tetris.py: ALIVE n/m  |  LINES n  |  ATK n
-      lines = String(core.lines);
+      lines = specMode ? "-" : String(core.lines);
     } else {
       best = num(Math.max(scores.best(), core.score));
       lines = String(core.lines);
     }
     if (best !== lastBest) { el.vBest.textContent = best; lastBest = best; }
     if (lines !== lastLines) { el.vLines.textContent = lines; lastLines = lines; }
-    var lv = mode === "multi" ? String(core.stats.attack) : runner.level_mode ? String(core.current_level()) : "-";
+    var lv = specMode ? "-" : mode === "multi" ? String(core.stats.attack) : runner.level_mode ? String(core.current_level()) : "-";
     if (lv !== lastLevel) { el.vLevel.textContent = lv; lastLevel = lv; }
     var kb = mode === "multi" ? "ALIVE" : "BEST", kl = mode === "multi" ? "ATK" : "LEVEL";
     if (el.kBest.textContent !== kb) el.kBest.textContent = kb;
@@ -1194,6 +1214,18 @@
   function showOverCard() {
     if (!runner || !ended()) return;
     clearTimeout(overTimer);
+    if (spectating()) {                         // a spectator was never a player: no ELIMINATED / result
+      el.overTitle.textContent = runner.spec_title || "👁 관전 중";
+      el.overTitle.style.color = runner.spec_dead ? "var(--pink)" : "var(--cyan)";
+      el.overInfo.innerHTML = resRows([["보는 중", esc(spec.name || "-")], ["ALIVE", esc(runner.alive_text || "-")]]);
+      el.oAgain.style.display = "none";
+      el.oResult.style.display = "none";
+      el.oReplay.style.display = "none";
+      el.oWatch.style.display = "";
+      showPage("pgOver");
+      return;
+    }
+    el.oAgain.style.display = "";
     var core = runner.core, ms = lastSummary ? lastSummary.time_ms : runner.ms(), mins = ms / 60000;
     var sprintMode = runner.mode === "sprint", multi = runner.mode === "multi";
     var mr = multi ? runner.match_result : null;
@@ -1456,6 +1488,7 @@
   function onBoardDown(e) {
     e.preventDefault();
     if (gest || screen !== "game") return;
+    if (spectating()) { if (spec.onNext) spec.onNext(); return; }   // tap = next player
     if (ended()) { showOverCard(); return; }
     try { el.boardWrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     gest = { id: e.pointerId, x0: e.clientX, y0: e.clientY, ax: e.clientX, t0: now(),
@@ -1631,7 +1664,7 @@
   }
 
   NT.UI = {
-    version: "5.10.0",
+    version: "5.10.1",
     themes: THEMES,
     applyTheme: function (name) { if (name !== undefined) setTheme(name); else applyTheme(); },
     get theme() { return th; },

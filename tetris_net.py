@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON TETRIS 통신 모듈 v5.10.0  (tetris.py 와 같은 폴더에 두세요)
+NEON TETRIS 통신 모듈 v5.10.1  (tetris.py 와 같은 폴더에 두세요)
 - 로컬 대전: UDP 9998(방 탐색) / TCP 9999(방장 중계 유지) + 12초 재접속 복귀
 - 온라인 대전: 공개 MQTT 브로커 TLS(8883) 기반 중계 없는 직접 통신(P2P)
   · 제어(/ctrl), 공격(/atk/{cid}), 보드(/b/{cid}) 토픽 분리 → 방장 중계 부하 제거
@@ -26,7 +26,7 @@ MQTT_PORT = 8883               # 8883 = TLS 암호화 (1883 은 암호화 없음
 MQTT_TLS = True
 MQTT_ROOT = "neontetris_online_v2"
 # ---------------------------------------------------------------------
-VERSION = "5.10.0"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
+VERSION = "5.10.1"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
 
 # paho-mqtt: 없으면 온라인 대전만 비활성 (임포트 시 동기 pip install 차단 방지)
 MQTT_OK = False
@@ -1084,6 +1084,20 @@ class OnlineNet:
                         "kind": _norm_kind(m.get("kind")),
                     }
             if new_members:
+                # 내 준비 상태는 내가 권위: READY 발행 직후 도착한 이전 시점 STATE 가 되돌리지 않게
+                # (대기실·역할 불변일 때) 로컬 값을 유지 — 모바일 net_v5.8.js applyState 와 동일
+                mine = new_members.get(nm.cid)
+                old_mine = nm.members.get(nm.cid)
+                if (mine is not None and old_mine is not None and not nm.in_game and not st.get("in_game")
+                        and str(st.get("host_cid", ""))[:32] != nm.cid
+                        and mine["spec"] == bool(old_mine.get("spec"))
+                        and mine["ready"] != bool(nm.is_ready)):
+                    mine["ready"] = bool(nm.is_ready)
+                    # 다른 피어도 같은 낡은 스냅샷을 받았을 수 있으니 내 ready 를 다시 알림 (수렴 보장)
+                    if nm._online_joined:
+                        self.mq_publish(f"{nm.topic_root}/ctrl", json.dumps({
+                            "type": "READY", "cid": nm.cid, "ready": bool(nm.is_ready),
+                        }))
                 nm.members = new_members
                 # 오프라인 마감 시간 정리
                 for c in list(nm.offline_deadlines.keys()):
@@ -1099,6 +1113,8 @@ class OnlineNet:
             nm.is_host = (nm.cid == new_host)
             if nm.cid in nm.members:
                 nm.host_spec = bool(nm.members[nm.cid].get("spec"))
+                # 내 is_ready 를 스냅샷(역할 변경 시 방장이 초기화한 값 포함)과 일치시킴 — 모바일 applyState 와 동일
+                nm.is_ready = True if nm.is_host else bool(nm.members[nm.cid].get("ready"))
             if old_host and old_host != new_host:
                 hnick = nm.members.get(new_host, {}).get("id", "")
                 host_chg = (hnick, nm.is_host)
@@ -2115,6 +2131,9 @@ class OnlineNet:
         nm = self.nm
         if not scid or scid == nm.cid:
             return
+        # SYNC 담당은 '복귀자를 아직 오프라인으로 본 상태'에서 정함: 방장 본인이 복귀한 경우에도
+        # 최선임 온라인 피어가 SYNC 를 보내야 그사이 끝난 판 결과(RESULT)/탈락을 받는다
+        responder = self.is_sync_responder()
         with nm.lock:
             m = nm.members.get(scid)
             if m is None:
@@ -2125,7 +2144,7 @@ class OnlineNet:
         self.flush_pending_attacks_for(scid)
         nm.emit("PLAYER_RECONNECTED", id=nick)
         self.emit_players()
-        if self.is_sync_responder():
+        if responder:
             with nm.lock:
                 state = self.state_snapshot()
                 my_cid = nm.cid

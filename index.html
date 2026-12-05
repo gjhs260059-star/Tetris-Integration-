@@ -1,14 +1,58 @@
 <!DOCTYPE html>
-<!-- NEON TETRIS v5.10.0 — index.html: redirect to the game (GitHub Pages entry) -->
+<!-- NEON TETRIS v5.10.1 — index.html: device auto-switch (모바일 → tetris_mobile_v5.8.html, PC → pc.html)
+     Override: ?m=1 (모바일 고정) · ?pc=1 (PC 고정) · ?auto=1 (자동 판별로 되돌리기). 선택은 localStorage 에 기억. -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="refresh" content="0; url=tetris_mobile_v5.8.html">
-<title>NEON TETRIS v5.10.0</title>
-<script>location.replace("tetris_mobile_v5.8.html" + location.search + location.hash);</script>
+<title>NEON TETRIS v5.10.1</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; background:#14151F; color:#E6E6FF; font-family:sans-serif;
+         display:flex; align-items:center; justify-content:center; min-height:100vh; }
+  a { color:#00F5FF; }
+</style>
+<script>
+(function () {
+  var KEY = "nt_view";          // "m" = 모바일 고정, "pc" = PC 고정, 없으면 자동 판별
+  var MOBILE = "tetris_mobile_v5.8.html";
+  var PC = "pc.html";
+  var params = new URLSearchParams(location.search);
+
+  function store(v) { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) {} }
+  function load() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+
+  // 1) 쿼리 override 는 저장 후 우선 적용
+  if (params.get("m") === "1") store("m");
+  else if (params.get("pc") === "1") store("pc");
+  else if (params.get("auto") === "1") store(null);
+
+  // 2) 모바일/태블릿 판별
+  function isMobile() {
+    var ua = navigator.userAgent || "";
+    if (/Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(ua)) return true;
+    var touch = (navigator.maxTouchPoints || 0) > 0;
+    // iPadOS 13+ 는 데스크톱 UA(Macintosh) 로 보고하므로 터치 여부로 구분
+    if (/Macintosh/.test(ua) && touch) return true;
+    try { if (touch && window.matchMedia("(pointer: coarse)").matches) return true; } catch (e) {}
+    return false;
+  }
+
+  var saved = load();
+  var target;
+  if (saved === "m") target = MOBILE;
+  else if (saved === "pc") target = PC;
+  else target = isMobile() ? MOBILE : PC;
+
+  // 쿼리(?join=CODE 등)와 해시는 그대로 넘김
+  location.replace(target + location.search + location.hash);
+})();
+</script>
 </head>
-<body style="background:#14151F;color:#E6E6FF;font-family:sans-serif">
-<a href="tetris_mobile_v5.8.html" style="color:#00F5FF">NEON TETRIS v5.10.0 시작</a>
+<body>
+<noscript>
+  <p>NEON TETRIS v5.10.1 — <a href="tetris_mobile_v5.8.html">모바일 웹</a> · <a href="pc.html">PC 안내</a></p>
+</noscript>
+<p>NEON TETRIS v5.10.1 이동 중… <a href="tetris_mobile_v5.8.html">모바일</a> · <a href="pc.html">PC</a></p>
 </body>
 </html>
