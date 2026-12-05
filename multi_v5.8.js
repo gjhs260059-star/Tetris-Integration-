@@ -994,7 +994,7 @@
       body.classList.add("mp");
       var hasPuyo = !!(NT.Puyo && NT.PuyoUI);
       note(body, hasPuyo
-        ? "오프라인에서도 즐길 수 있는 테트리스·뿌요 1:1 AI 대전 (4조합 × 4난이도)이에요."
+        ? "오프라인에서도 즐길 수 있는 테트리스·뿌요 1:1 AI 대전 (4조합 × 5난이도)이에요."
         : "오프라인에서도 즐길 수 있는 1:1 테트리스 AI 대전이에요.", "cyant");
 
       var paintFns = [];
@@ -1018,7 +1018,7 @@
         addRow("AI 게임", gOpts, function () { return aiVs.aiKind; }, function (v) { aiVs.aiKind = v; });
       }
       addRow("AI 난이도 선택",
-        [["초급", "초급"], ["중급", "중급"], ["상급", "상급"], ["마스터", "마스터"]],
+        [["초급", "초급"], ["중급", "중급"], ["상급", "상급"], ["마스터", "마스터"], ["챔피언", "챔피언"]],
         function () { return aiVs.level; }, function (v) { aiVs.level = v; });
       paintAll();
 

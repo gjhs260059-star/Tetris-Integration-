@@ -48,12 +48,14 @@
   };
 
   // PuyoAI 난이도 (PC puyo.py PUYO_AI_LEVELS 와 동일).
-  // 측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 · 방해뿌요/분 25 / 110 / 300 / 390 · 최대 연쇄 2.5 / 4 / 6 / 8
+  // 측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 / 3.3 · 최대 연쇄 2.5 / 4 / 6 / 8 / 11~13
   var AI_LEVELS = {
     "초급": { step_ms: 1650, jitter: 450, noise: 30.0, miss: 0.12, miss_top: 4, style: 0, fire: 1, pot_w: 0 },
     "중급": { step_ms: 1000, jitter: 250, noise: 20.0, miss: 0.08, miss_top: 3, style: 1, fire: 2, pot_w: 15 },
     "상급": { step_ms: 600, jitter: 120, noise: 6.0, miss: 0.02, miss_top: 3, style: 1, fire: 5, pot_w: 40 },
-    "마스터": { step_ms: 380, jitter: 50, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 8, pot_w: 45 }
+    "마스터": { step_ms: 380, jitter: 50, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 8, pot_w: 45 },
+    "챔피언": { step_ms: 300, jitter: 40, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 10, pot_w: 70,
+               look: 1, look_top: 4, harass: 1, hmax: 13, hpen: 10, c2max: 9, waste: 80, inc_danger: 6, fill: 58 }
   };
 
   function makeRng(seed) {
@@ -576,12 +578,15 @@
   };
 
   // ==========================================================
-  // PuyoAI (PC puyo.py PuyoAI 와 4단계 난이도·파라미터·알고리즘 동일)
+  // PuyoAI (PC puyo.py PuyoAI 와 5단계 난이도·파라미터·알고리즘 동일)
   //   step_ms ± jitter : 한 쌍당 생각+조작 시간 → 초당 쌍 ≈ 1000 / step_ms
   //   noise / miss     : 평가 흔들림 / miss 확률로 2~(miss_top+1)위 수 선택
   //   style 0          : 보이는 대로 바로 터뜨림 (PC v5.9 평가식)
   //   style 1          : 연쇄 잠재력(한 색을 1~2개 더 놓으면 몇 연쇄?)을 쌓고,
   //                      fire 연쇄 이상이거나 위험할 때만 발화
+  //   챔피언 전용      : look = 다음 쌍까지 2수 탐색(look_top 후보), harass = 본선을 안 깎는 2연쇄+ 견제,
+  //                      hmax/hpen/c2max = 높이 위험·감점 기준, waste = 작은 연쇄 낭비 감점,
+  //                      inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화
   // ==========================================================
   function PuyoAI(level, seed) {
     this.level = AI_LEVELS[level] ? level : "중급";
@@ -762,8 +767,9 @@
             - maxH * 7.5 - col2H * 14.0 - bump * 2.5 - deathPen);
   };
 
-  /** style 1 (중급~마스터): 연쇄 쌓기형 */
-  PA._evalBuild = function (board, chainScore, chains, incoming, div) {
+  /** style 1 (중급↑): 연쇄 쌓기형 -> [발화 가치, 나머지 판 가치]
+   *  pot0 >= 0 (harass): 본 연쇄 잠재력을 깎지 않는 2연쇄 이상은 견제로 바로 쏨 */
+  PA._evalParts = function (board, chainScore, chains, incoming, div, pot0, pre) {
     var cfg = this.cfg;
     var heights = [], adjSame = 0, ojama = 0;
     for (var x = 0; x < PUYO_W; x++) {
@@ -789,38 +795,103 @@
     }
     var col2H = heights[SPAWN_X] || 0;
     var deathPen = board[DEAD_ROW][SPAWN_X] !== 0 ? 1000.0 : 0.0;
-    var danger = incoming >= 12 || maxH >= 9 || col2H >= 8;
+    var hmax = cfg.hmax || 9;
+    var danger = incoming >= (cfg.inc_danger || 12) || maxH >= hmax || col2H >= (cfg.c2max || hmax - 1) ||
+      pre >= (cfg.fill || 99);
+    var pot = aiPotential(board);
     var fireV = 0;
     if (chains > 0) {
       if (chains >= cfg.fire || danger) fireV = chains * 80.0 + chainScore * 0.04;
-      else fireV = -30.0 * chains;
+      else if (pot0 >= 0 && chains >= 2 && pot >= pot0) fireV = chains * 40.0 + chainScore * 0.03;
+      else fireV = -(cfg.waste || 30.0) * chains;
       fireV += Math.min(incoming, Math.floor(chainScore / div)) * 20.0;
     }
-    var pot = aiPotential(board);
-    return (fireV + pot * cfg.pot_w + adjSame * 6.0 - bump * 3.0 - col2H * 10.0
-            - Math.max(0, maxH - 9) * 25.0 - ojama * 4.0 - deathPen);
+    return [fireV, pot * cfg.pot_w + adjSame * 6.0 - bump * 3.0 - col2H * 10.0
+            - Math.max(0, maxH - (cfg.hpen || hmax)) * 25.0 - Math.max(0, col2H - (cfg.c2max || 99) + 2) * 60.0
+            - ojama * 4.0 - deathPen];
+  };
+
+  PA._evalBuild = function (board, chainScore, chains, incoming, div) {
+    var p = this._evalParts(board, chainScore, chains, incoming, div, -1, 0);
+    return p[0] + p[1];
+  };
+
+  /** every placement of pair (pc, cc) on board (same-colour pairs: no mirrored duplicates) */
+  function aiPairMoves(board, pc, cc) {
+    var res = [];
+    for (var d = 0; d < 4; d++) {
+      if (pc === cc && d >= 2) continue;
+      for (var x = 0; x < PUYO_W; x++) {
+        var cx = x + DIR_OFFSETS[d][0], cy = DEAD_ROW + DIR_OFFSETS[d][1];
+        if (board[DEAD_ROW][x] !== 0 || cx < 0 || cx >= PUYO_W || cy < 0 || board[cy][cx] !== 0) continue;
+        var b = board.map(function (r) { return r.slice(); });
+        if (d === 2) { aiDrop(b, cx, cc); aiDrop(b, x, pc); }
+        else { aiDrop(b, x, pc); aiDrop(b, cx, cc); }
+        var pre = 0;                       // 터뜨리기 전 뿌요 수 (판이 꽉 찼는지)
+        for (var y = DEAD_ROW; y < PUYO_TOTAL_H; y++) {
+          for (var k = 0; k < PUYO_W; k++) if (b[y][k] !== 0) pre++;
+        }
+        var r = aiResolve(b);
+        res.push({ x: x, d: d, b: b, chains: r.chains, score: r.score, pre: pre });
+      }
+    }
+    return res;
+  }
+
+  /** look (챔피언): 다음 쌍까지 2수 탐색 (1수 평가 상위 look_top 개만) */
+  PA._chooseLook = function (core) {
+    var cfg = this.cfg, self = this, div = core.puyo_div, inc = core.incoming;
+    var pot0 = cfg.harass ? aiPotential(core.board) : -1;
+    var nxt = core.queue[0];
+    var cands = aiPairMoves(core.board, core.p_color, core.c_color);
+    cands.forEach(function (c) {
+      var p = self._evalParts(c.b, c.score, c.chains, inc, div, pot0, c.pre);
+      c.fire = p[0];
+      c.v = p[0] + p[1];
+    });
+    cands.sort(function (p, q) { return q.v - p.v; });
+    cands = cands.slice(0, cfg.look_top);
+    if (nxt) {
+      cands.forEach(function (c) {
+        if (c.b[DEAD_ROW][SPAWN_X] !== 0) return;
+        var inc1 = Math.max(0, inc - Math.floor(c.score / div));
+        var best2 = null, m2 = aiPairMoves(c.b, nxt[0], nxt[1]);
+        for (var j = 0; j < m2.length; j++) {
+          var p2 = self._evalParts(m2[j].b, m2[j].score, m2[j].chains, inc1, div, pot0, m2[j].pre);
+          var v2 = p2[0] + p2[1];
+          if (best2 === null || v2 > best2) best2 = v2;
+        }
+        if (best2 !== null) c.v = c.fire + best2;
+      });
+      cands.sort(function (p, q) { return q.v - p.v; });
+    }
+    return cands;
   };
 
   PA.choosePlacement = function (core) {
     if (!core.active || core.game_over) return [core.px, core.pdir];
     var cfg = this.cfg, cands = [];
-    for (var d = 0; d < 4; d++) {
-      for (var x = 0; x < PUYO_W; x++) {
-        if (!core._pairFits(x, DEAD_ROW, d)) continue;
-        var b = core.board.map(function (r) { return r.slice(); });
-        var cx = x + DIR_OFFSETS[d][0];
-        if (d === 2) { aiDrop(b, cx, core.c_color); aiDrop(b, x, core.p_color); }
-        else { aiDrop(b, x, core.p_color); aiDrop(b, cx, core.c_color); }
-        var r = aiResolve(b);
-        var sc = cfg.style === 0 ? this._evalBoard(b, r.score, r.chains)
-          : this._evalBuild(b, r.score, r.chains, core.incoming, core.puyo_div);
-        if (cfg.noise > 0) sc += (this.rng() * 2 - 1) * cfg.noise;
-        cands.push({ x: x, d: d, v: sc });
+    if (cfg.look) {
+      cands = this._chooseLook(core);
+    } else {
+      for (var d = 0; d < 4; d++) {
+        for (var x = 0; x < PUYO_W; x++) {
+          if (!core._pairFits(x, DEAD_ROW, d)) continue;
+          var b = core.board.map(function (r) { return r.slice(); });
+          var cx = x + DIR_OFFSETS[d][0];
+          if (d === 2) { aiDrop(b, cx, core.c_color); aiDrop(b, x, core.p_color); }
+          else { aiDrop(b, x, core.p_color); aiDrop(b, cx, core.c_color); }
+          var r = aiResolve(b);
+          var sc = cfg.style === 0 ? this._evalBoard(b, r.score, r.chains)
+            : this._evalBuild(b, r.score, r.chains, core.incoming, core.puyo_div);
+          if (cfg.noise > 0) sc += (this.rng() * 2 - 1) * cfg.noise;
+          cands.push({ x: x, d: d, v: sc });
+        }
       }
+      cands.sort(function (p, q) { return q.v - p.v; });
     }
     if (cfg.jitter > 0) this.cfg.step_ms = Math.round(this.base_ms + (this.rng() * 2 - 1) * cfg.jitter);
     if (!cands.length) return [core.px, core.pdir];
-    cands.sort(function (p, q) { return q.v - p.v; });
     var pick = cands[0];
     if (cfg.miss > 0 && cands.length > 1 && this.rng() < cfg.miss) {
       pick = cands[1 + Math.floor(this.rng() * Math.min(cfg.miss_top, cands.length - 1))];

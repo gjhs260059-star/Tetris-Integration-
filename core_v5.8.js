@@ -681,20 +681,24 @@
   }
 
   // ==========================================================
-  // TetrisAI (PC tetris.py TetrisAI 와 4단계 난이도·파라미터·알고리즘 동일)
+  // TetrisAI (PC tetris.py TetrisAI 와 5단계 난이도·파라미터·알고리즘 동일)
   //   step_ms ± jitter : 블록 1개당 생각+조작 시간 → PPS ≈ 1000 / step_ms
   //   noise            : 평가값 무작위 흔들림 (판단 실수)
   //   miss / miss_top  : miss 확률로 최선 대신 2~(miss_top+1)위 수를 고름 (조작 실수)
   //   look             : 다음 블록 1개 내다보기 (0/1), look_top = 2수 탐색할 후보 수
   //   hold             : 홀드 사용   style: 0 = 바로바로 줄 지우기, 1 = 우물+테트리스/B2B 공격형
   //   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
-  // 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 · APM 3 / 14 / 42 / 67
+  //   챔피언 전용      : tslot = T-스핀 자리 만들기 가중치, b2b_w = B2B 유지 가치, inc_w = 대기 방해줄을
+  //                      줄 삭제로 막지 못하면 감점(상쇄 우선)
+  // 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 / 4.25 · 솔로 APM 3 / 14 / 42 / 67 / 118
   // ==========================================================
   var TETRIS_AI_LEVELS = {
     "초급": { step_ms: 1500, jitter: 450, noise: 0.6, miss: 0.10, miss_top: 3, look: 0, look_top: 0, hold: 0, style: 0, greed: 0, spin: 0 },
     "중급": { step_ms: 900, jitter: 220, noise: 1.2, miss: 0.08, miss_top: 3, look: 0, look_top: 0, hold: 1, style: 1, greed: 0.0, spin: 0 },
     "상급": { step_ms: 500, jitter: 90, noise: 0.35, miss: 0.02, miss_top: 3, look: 1, look_top: 6, hold: 1, style: 1, greed: 1.0, spin: 0 },
-    "마스터": { step_ms: 310, jitter: 35, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 8, hold: 1, style: 1, greed: 1.0, spin: 1 }
+    "마스터": { step_ms: 310, jitter: 35, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 8, hold: 1, style: 1, greed: 1.0, spin: 1 },
+    "챔피언": { step_ms: 235, jitter: 30, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 10, hold: 1, style: 1, greed: 1.3, spin: 1,
+               b2b_w: 1.5, tslot: 9.0, inc_w: 0.5 }
   };
   var AI_WELL = WIDTH - 1;
   var AI_ROTS = SHAPES.map(function (s) {
@@ -831,8 +835,30 @@
     return cb - aggH * 0.51 - holes * 0.82 - bump * 0.18;
   };
 
-  /** style 1 (상급/마스터): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격 */
-  TetrisAI.evalBoard2 = function (board, incoming) {
+  /** T-스핀 자리(아래를 향한 T 가 들어갈 홈 + 한쪽 지붕) 중 가장 좋은 것: 2줄 완성 1.0 / 1줄 0.4 / 진행도 */
+  function aiTslot(board, hs) {
+    var best = 0;
+    for (var x = 1; x < WIDTH - 1; x++) {
+      var y = HEIGHT - hs[x] - 2;          // T 의 가로 3칸 줄 (그 아래 (x, y+1) 이 홈 바닥)
+      if (y < 1) continue;
+      if (!board[y + 1][x - 1] || !board[y + 1][x + 1] || board[y][x - 1] || board[y][x + 1]) continue;
+      var lo = board[y - 1][x - 1] !== 0, ro = board[y - 1][x + 1] !== 0;
+      if (lo === ro) continue;             // 지붕은 정확히 한쪽
+      if (lo ? hs[x + 1] !== HEIGHT - y - 1 : hs[x - 1] !== HEIGHT - y - 1) continue;   // 반대쪽은 열려 있어야
+      var f0 = 0, f1 = 0;
+      for (var c = 0; c < WIDTH; c++) {
+        if (board[y][c]) f0++;
+        if (board[y + 1][c]) f1++;
+      }
+      var v = (f0 === WIDTH - 3 && f1 === WIDTH - 1) ? 1.0 : (f1 === WIDTH - 1 ? 0.4 : 0.0);
+      v += 0.3 * (f0 + f1) / (2 * WIDTH - 4);
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
+  /** style 1 (상급↑): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격 (tslotW > 0: T-스핀 자리 만들기) */
+  TetrisAI.evalBoard2 = function (board, incoming, tslotW) {
     var hs = [], holes = 0, holeRows = 0;
     for (var x = 0; x < WIDTH; x++) {
       var top = HEIGHT;
@@ -864,15 +890,17 @@
     var wellFill = Math.max(0, hs[AI_WELL] - minO);
     var depth = Math.min(4, minO - hs[AI_WELL]);
     var danger = Math.max(0, maxH + Math.min(incoming, 10) - 8);
-    return -aggH * 0.08 - holes * 1.6 - holeRows * 1.4 - bump * 0.26 - wells * 0.3 - wellFill * 1.1
+    var v = -aggH * 0.08 - holes * 1.6 - holeRows * 1.4 - bump * 0.26 - wells * 0.3 - wellFill * 1.1
       + Math.max(0, depth) * 0.25 - danger * danger * 0.45;
+    if (tslotW > 0 && danger === 0) v += tslotW * aiTslot(board, hs);
+    return v;
   };
 
   /** value of one placement for style 1: attack + clean-clear penalty + b2b keep */
-  function aiAtkTerm(cleared, a, greed) {
+  function aiAtkTerm(cleared, a, greed, b2bW) {
     var v = a.atk * 1.8 - cleared * 1.0 * greed;
     if (cleared && a.atk === 0) v -= 1.2 * greed * cleared;
-    if (a.b2b) v += 0.6;
+    if (a.b2b) v += b2bW;
     return v;
   }
 
@@ -902,7 +930,8 @@
           v = TetrisAI.evalBoard(pl.b, pl.cleared);
         } else {
           a = aiAttack(rules, pl.cleared, mv.ts, pl.pc, core.combo, core.b2b);
-          v = aiAtkTerm(pl.cleared, a, cfg.greed) + TetrisAI.evalBoard2(pl.b, Math.max(0, incoming - a.atk));
+          v = aiAtkTerm(pl.cleared, a, cfg.greed, cfg.b2b_w || 0.6) + TetrisAI.evalBoard2(pl.b, Math.max(0, incoming - a.atk), cfg.tslot || 0);
+          if (!pl.cleared && cfg.inc_w) v -= Math.min(incoming, rules.max_garbage) * cfg.inc_w;
         }
         if (o.hold) v -= 0.05;
         cands.push({ o: o, mv: mv, pl: pl, a: a, v: v });
@@ -914,7 +943,7 @@
       cands = cands.slice(0, cfg.look_top);
       cands.forEach(function (c) {
         var inc2 = Math.max(0, incoming - (c.a ? c.a.atk : 0));
-        var t1 = cfg.style === 0 ? 0 : aiAtkTerm(c.pl.cleared, c.a, cfg.greed);
+        var t1 = cfg.style === 0 ? 0 : aiAtkTerm(c.pl.cleared, c.a, cfg.greed, cfg.b2b_w || 0.6);
         var best2 = null;
         var moves2 = aiMoves(c.pl.b, c.o.nxt, spin);
         for (var j = 0; j < moves2.length; j++) {
@@ -925,7 +954,8 @@
             v2 = TetrisAI.evalBoard(pl2.b, pl2.cleared);
           } else {
             var a2 = aiAttack(rules, pl2.cleared, moves2[j].ts, pl2.pc, c.a.combo, c.a.b2b);
-            v2 = aiAtkTerm(pl2.cleared, a2, cfg.greed) + TetrisAI.evalBoard2(pl2.b, Math.max(0, inc2 - a2.atk));
+            v2 = aiAtkTerm(pl2.cleared, a2, cfg.greed, cfg.b2b_w || 0.6) + TetrisAI.evalBoard2(pl2.b, Math.max(0, inc2 - a2.atk), cfg.tslot || 0);
+            if (!pl2.cleared && cfg.inc_w) v2 -= Math.min(inc2, rules.max_garbage) * cfg.inc_w;
           }
           if (best2 === null || v2 > best2) best2 = v2;
         }

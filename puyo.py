@@ -1339,20 +1339,25 @@ class PuyoVersusView(PuyoView):
 
 
 # ==========================================================
-# 5. PuyoAI — 순수 Python 휴리스틱 뿌요 AI (난이도 4단계)
+# 5. PuyoAI — 순수 Python 휴리스틱 뿌요 AI (난이도 5단계)
 #    모바일 puyo_core_v5.9.js PuyoAI 와 파라미터·알고리즘 동일
 #    step_ms ± jitter : 한 쌍당 생각+조작 시간 → 초당 쌍 ≈ 1000 / step_ms
 #    noise / miss     : 평가 흔들림 / miss 확률로 2~(miss_top+1)위 수 선택
 #    style 0          : 보이는 대로 바로 터뜨림 (PC v5.9 평가식)
 #    style 1          : 연쇄 잠재력(한 색을 1~2개 더 놓으면 몇 연쇄?)을 쌓고,
 #                       fire 연쇄 이상이거나 위험할 때만 발화
-#    측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 · 방해뿌요/분 25 / 110 / 300 / 390 · 최대 연쇄 2.5 / 4 / 6 / 8
+#    챔피언 전용      : look = 다음 쌍까지 2수 탐색(look_top 후보), harass = 본선을 안 깎는 2연쇄+ 견제,
+#                       hmax/hpen/c2max = 높이 위험·감점 기준, waste = 작은 연쇄 낭비 감점,
+#                       inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화
+#    측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 / 3.3 · 최대 연쇄 2.5 / 4 / 6 / 8 / 11~13
 # ==========================================================
 PUYO_AI_LEVELS = {
     "초급": {"step_ms": 1650, "jitter": 450, "noise": 30.0, "miss": 0.12, "miss_top": 4, "style": 0, "fire": 1, "pot_w": 0},
     "중급": {"step_ms": 1000, "jitter": 250, "noise": 20.0, "miss": 0.08, "miss_top": 3, "style": 1, "fire": 2, "pot_w": 15},
     "상급": {"step_ms": 600, "jitter": 120, "noise": 6.0, "miss": 0.02, "miss_top": 3, "style": 1, "fire": 5, "pot_w": 40},
     "마스터": {"step_ms": 380, "jitter": 50, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 8, "pot_w": 45},
+    "챔피언": {"step_ms": 300, "jitter": 40, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 10, "pot_w": 70,
+              "look": 1, "look_top": 4, "harass": 1, "hmax": 13, "hpen": 10, "c2max": 9, "waste": 80, "inc_danger": 6, "fill": 58},
 }
 
 
@@ -1376,30 +1381,9 @@ def _ai_gravity(board):
                 w -= 1
 
 
-def _ai_find(board):
-    """PuyoCore.find_groups 와 같은 그룹 목록"""
-    seen = [[False] * PUYO_W for _ in range(PUYO_TOTAL_H)]
-    groups = []
-    for y in range(DEAD_ROW, PUYO_TOTAL_H):
-        for x in range(PUYO_W):
-            col = board[y][x]
-            if col == 0 or col == OJAMA_COLOR or seen[y][x]:
-                continue
-            comp = [(x, y)]
-            seen[y][x] = True
-            head = 0
-            while head < len(comp):
-                cx, cy = comp[head]
-                head += 1
-                for dx, dy in DIR_OFFSETS:
-                    nx, ny = cx + dx, cy + dy
-                    if (0 <= nx < PUYO_W and DEAD_ROW <= ny < PUYO_TOTAL_H
-                            and not seen[ny][nx] and board[ny][nx] == col):
-                        seen[ny][nx] = True
-                        comp.append((nx, ny))
-            if len(comp) >= 4:
-                groups.append((col, comp))
-    return groups
+_AI_NB = [[(j // PUYO_W) * PUYO_W + (j % PUYO_W) + dx + dy * PUYO_W for dx, dy in DIR_OFFSETS
+           if 0 <= j % PUYO_W + dx < PUYO_W and DEAD_ROW <= j // PUYO_W + dy < PUYO_TOTAL_H]
+          for j in range(PUYO_W * PUYO_TOTAL_H)]
 
 
 def _ai_group_size(board, x, y):
@@ -1421,26 +1405,61 @@ def _ai_group_size(board, x, y):
 
 
 def _ai_resolve(board):
-    """연쇄 전체를 제자리에서 진행 (PuyoCore 와 같은 삭제/방해뿌요/중력 규칙) → (연쇄 수, 점수)"""
+    """연쇄 전체를 제자리에서 진행 (PuyoCore 와 같은 삭제/방해뿌요/중력 규칙) → (연쇄 수, 점수)
+    속도용: 1차원 판에서, 두 번째 단계부터는 떨어진 뿌요에서만 그룹을 찾음 (새 그룹은 반드시 떨어진 뿌요를 포함)"""
+    w = PUYO_W
+    n = PUYO_W * PUYO_TOTAL_H
+    nb = _AI_NB
+    flat = [c for row in board for c in row]
+    starts = range(DEAD_ROW * w, n)
     chains = 0
     score = 0
     while True:
-        gr = _ai_find(board)
-        if not gr:
+        seen = bytearray(n)
+        groups = []
+        for i in starts:
+            col = flat[i]
+            if col == 0 or col == OJAMA_COLOR or seen[i]:
+                continue
+            seen[i] = 1
+            comp = [i]
+            for j in comp:
+                for k in nb[j]:
+                    if not seen[k] and flat[k] == col:
+                        seen[k] = 1
+                        comp.append(k)
+            if len(comp) >= 4:
+                groups.append((col, comp))
+        if not groups:
             break
         chains += 1
-        score += calc_puyo_score(gr, chains)[0]
-        popped = []
-        for _, comp in gr:
-            for x, y in comp:
-                board[y][x] = 0
-                popped.append((x, y))
-        for x, y in popped:
-            for dx, dy in DIR_OFFSETS:
-                nx, ny = x + dx, y + dy
-                if 0 <= nx < PUYO_W and DEAD_ROW <= ny < PUYO_TOTAL_H and board[ny][nx] == OJAMA_COLOR:
-                    board[ny][nx] = 0
-        _ai_gravity(board)
+        score += calc_puyo_score(groups, chains)[0]
+        for _, comp in groups:
+            for k in comp:
+                flat[k] = 0
+        for _, comp in groups:
+            for k in comp:
+                for m in nb[k]:
+                    if flat[m] == OJAMA_COLOR:
+                        flat[m] = 0
+        moved = []
+        for x in range(w):
+            wy = PUYO_TOTAL_H - 1
+            for y in range(PUYO_TOTAL_H - 1, -1, -1):
+                c = flat[y * w + x]
+                if c != 0:
+                    if y != wy:
+                        flat[wy * w + x] = c
+                        flat[y * w + x] = 0
+                        if wy >= DEAD_ROW:
+                            moved.append(wy * w + x)
+                    wy -= 1
+        if not moved:
+            break
+        starts = moved
+    if chains:
+        for y in range(PUYO_TOTAL_H):
+            board[y][:] = flat[y * w:(y + 1) * w]
     return chains, score
 
 
@@ -1480,8 +1499,41 @@ def _ai_potential(board):
     return best
 
 
+def _ai_pair_moves(board, pc, cc):
+    """쌍 (pc, cc) 의 모든 착지 → [(x, d, 보드, 연쇄 수, 점수, 터뜨리기 전 뿌요 수)] (같은 색 쌍은 대칭 중복 제외)"""
+    res = []
+    for d in range(4):
+        if pc == cc and d >= 2:
+            continue
+        ox, oy = DIR_OFFSETS[d]
+        for x in range(PUYO_W):
+            cx, cy = x + ox, DEAD_ROW + oy
+            if board[DEAD_ROW][x] != 0 or cx < 0 or cx >= PUYO_W or cy < 0 or board[cy][cx] != 0:
+                continue
+            b = [row[:] for row in board]
+            if d == 2:
+                y2 = _ai_drop(b, cx, cc)
+                y1 = _ai_drop(b, x, pc)
+            else:
+                y1 = _ai_drop(b, x, pc)
+                y2 = _ai_drop(b, cx, cc)
+            pre = 0                              # 터뜨리기 전 뿌요 수 (판이 꽉 찼는지)
+            for y in range(DEAD_ROW, PUYO_TOTAL_H):
+                for k in range(PUYO_W):
+                    if b[y][k] != 0:
+                        pre += 1
+            # 판은 원래 안정 상태 → 새로 놓은 두 알이 4개 이상으로 이어질 때만 연쇄 계산 (결과 동일, 속도용)
+            if ((y1 >= DEAD_ROW and _ai_group_size(b, x, y1) >= 4)
+                    or (y2 >= DEAD_ROW and _ai_group_size(b, cx, y2) >= 4)):
+                chains, score = _ai_resolve(b)
+            else:
+                chains, score = 0, 0
+            res.append((x, d, b, chains, score, pre))
+    return res
+
+
 class PuyoAI:
-    """4단계 뿌요 AI: 현재 쌍의 모든 회전(4)×열(6) 착지를 평가 (상위 단계는 연쇄 잠재력까지)."""
+    """5단계 뿌요 AI: 현재 쌍의 모든 회전(4)×열(6) 착지를 평가 (상위 단계는 연쇄 잠재력, 챔피언은 2수 탐색)."""
 
     def __init__(self, level="중급", seed=None):
         self.level = level if level in PUYO_AI_LEVELS else "중급"
@@ -1524,8 +1576,9 @@ class PuyoAI:
         return (chain_score * 0.25 + chains * 28.0 + adj_same * 11.0
                 - max_h * 7.5 - col2_h * 14.0 - bump * 2.5 - death_pen)
 
-    def _eval_build(self, board, chain_score, chains, incoming, div):
-        """style 1 (중급~마스터): 연쇄 쌓기형"""
+    def _eval_parts(self, board, chain_score, chains, incoming, div, pot0, pre):
+        """style 1 (중급↑): 연쇄 쌓기형 → (발화 가치, 나머지 판 가치)
+        pot0 >= 0 (harass): 본 연쇄 잠재력을 깎지 않는 2연쇄 이상은 견제로 바로 쏨"""
         cfg = self.cfg
         heights = []
         adj_same = 0
@@ -1554,17 +1607,56 @@ class PuyoAI:
                 bump += abs(heights[i] - heights[i + 1])
         col2_h = heights[SPAWN_X]
         death_pen = 1000.0 if board[DEAD_ROW][SPAWN_X] != 0 else 0.0
-        danger = incoming >= 12 or max_h >= 9 or col2_h >= 8
+        hmax = cfg.get("hmax") or 9
+        danger = (incoming >= (cfg.get("inc_danger") or 12) or max_h >= hmax or col2_h >= (cfg.get("c2max") or hmax - 1)
+                  or pre >= (cfg.get("fill") or 99))
+        pot = _ai_potential(board)
         fire_v = 0
         if chains > 0:
             if chains >= cfg["fire"] or danger:
                 fire_v = chains * 80.0 + chain_score * 0.04
+            elif pot0 >= 0 and chains >= 2 and pot >= pot0:
+                fire_v = chains * 40.0 + chain_score * 0.03
             else:
-                fire_v = -30.0 * chains
+                fire_v = -(cfg.get("waste") or 30.0) * chains
             fire_v += min(incoming, chain_score // div) * 20.0
-        pot = _ai_potential(board)
-        return (fire_v + pot * cfg["pot_w"] + adj_same * 6.0 - bump * 3.0 - col2_h * 10.0
-                - max(0, max_h - 9) * 25.0 - ojama * 4.0 - death_pen)
+        return fire_v, (pot * cfg["pot_w"] + adj_same * 6.0 - bump * 3.0 - col2_h * 10.0
+                        - max(0, max_h - (cfg.get("hpen") or hmax)) * 25.0
+                        - max(0, col2_h - (cfg.get("c2max") or 99) + 2) * 60.0
+                        - ojama * 4.0 - death_pen)
+
+    def _eval_build(self, board, chain_score, chains, incoming, div):
+        f, r = self._eval_parts(board, chain_score, chains, incoming, div, -1, 0)
+        return f + r
+
+    def _choose_look(self, core):
+        """look (챔피언): 다음 쌍까지 2수 탐색 (1수 평가 상위 look_top 개만) → 정렬된 후보 목록"""
+        cfg = self.cfg
+        div = core.puyo_div
+        inc = core.incoming
+        pot0 = _ai_potential(core.board) if cfg.get("harass") else -1
+        nxt = core.queue[0] if core.queue else None
+        cands = []
+        for x, d, b, chains, score, pre in _ai_pair_moves(core.board, core.p_color, core.c_color):
+            f, r = self._eval_parts(b, score, chains, inc, div, pot0, pre)
+            cands.append({"x": x, "d": d, "b": b, "score": score, "fire": f, "v": f + r})
+        cands.sort(key=lambda c: -c["v"])
+        cands = cands[:cfg["look_top"]]
+        if nxt:
+            for c in cands:
+                if c["b"][DEAD_ROW][SPAWN_X] != 0:
+                    continue
+                inc1 = max(0, inc - c["score"] // div)
+                best2 = None
+                for _, _, b2, ch2, sc2, pre2 in _ai_pair_moves(c["b"], nxt[0], nxt[1]):
+                    f2, r2 = self._eval_parts(b2, sc2, ch2, inc1, div, pot0, pre2)
+                    v2 = f2 + r2
+                    if best2 is None or v2 > best2:
+                        best2 = v2
+                if best2 is not None:
+                    c["v"] = c["fire"] + best2
+            cands.sort(key=lambda c: -c["v"])
+        return [(c["x"], c["d"], c["v"]) for c in cands]
 
     def choose_placement(self, core):
         """(target_x, target_dir) 반환. 가능한 수가 없으면 (core.px, core.pdir)."""
@@ -1572,31 +1664,34 @@ class PuyoAI:
             return core.px, core.pdir
         cfg = self.cfg
         cands = []
-        for d in range(4):
-            for x in range(PUYO_W):
-                if not core._pair_fits(x, DEAD_ROW, d):
-                    continue
-                b = [row[:] for row in core.board]
-                cx = x + DIR_OFFSETS[d][0]
-                if d == 2:
-                    _ai_drop(b, cx, core.c_color)
-                    _ai_drop(b, x, core.p_color)
-                else:
-                    _ai_drop(b, x, core.p_color)
-                    _ai_drop(b, cx, core.c_color)
-                chains, score = _ai_resolve(b)
-                if cfg["style"] == 0:
-                    sc = self._eval_board(b, score, chains)
-                else:
-                    sc = self._eval_build(b, score, chains, core.incoming, core.puyo_div)
-                if cfg["noise"] > 0:
-                    sc += self.rng.uniform(-cfg["noise"], cfg["noise"])
-                cands.append((x, d, sc))
+        if cfg.get("look"):
+            cands = self._choose_look(core)
+        else:
+            for d in range(4):
+                for x in range(PUYO_W):
+                    if not core._pair_fits(x, DEAD_ROW, d):
+                        continue
+                    b = [row[:] for row in core.board]
+                    cx = x + DIR_OFFSETS[d][0]
+                    if d == 2:
+                        _ai_drop(b, cx, core.c_color)
+                        _ai_drop(b, x, core.p_color)
+                    else:
+                        _ai_drop(b, x, core.p_color)
+                        _ai_drop(b, cx, core.c_color)
+                    chains, score = _ai_resolve(b)
+                    if cfg["style"] == 0:
+                        sc = self._eval_board(b, score, chains)
+                    else:
+                        sc = self._eval_build(b, score, chains, core.incoming, core.puyo_div)
+                    if cfg["noise"] > 0:
+                        sc += self.rng.uniform(-cfg["noise"], cfg["noise"])
+                    cands.append((x, d, sc))
+            cands.sort(key=lambda c: -c[2])
         if cfg["jitter"] > 0:
             self.cfg["step_ms"] = int(math.floor(self.base_ms + self.rng.uniform(-cfg["jitter"], cfg["jitter"]) + 0.5))
         if not cands:
             return core.px, core.pdir
-        cands.sort(key=lambda c: -c[2])
         pick = cands[0]
         if cfg["miss"] > 0 and len(cands) > 1 and self.rng.random() < cfg["miss"]:
             pick = cands[1 + int(self.rng.random() * min(cfg["miss_top"], len(cands) - 1))]

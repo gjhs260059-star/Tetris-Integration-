@@ -712,8 +712,8 @@ test("v5.8 convertAttack 4 directions + carry + unknown fallback", () => {
   assert.deepEqual(NT.convertAttack(3, "unknown", "t", r, 0), { amount: 3, carry: 0 });
 });
 
-test("v5.8 TetrisAI 4 tiers clear lines & never freeze in awaiting", () => {
-  for (const lv of ["초급", "중급", "상급", "마스터"]) {
+test("TetrisAI 5 tiers (초급~챔피언) clear lines & never freeze in awaiting", () => {
+  for (const lv of ["초급", "중급", "상급", "마스터", "챔피언"]) {
     const ai = new NT.TetrisAI(lv, 123);
     const c = new NT.GameCore({ seed: 42, level_mode: false, rules: NT.DEFAULT_RULES });
     let totalAtk = 0;
@@ -723,8 +723,8 @@ test("v5.8 TetrisAI 4 tiers clear lines & never freeze in awaiting", () => {
       assert.strictEqual(c.awaiting, null, lv + " stuck in awaiting!");
       if (out && out.attack > 0) totalAtk += out.attack;
     }
-    if (lv === "마스터") {
-      assert.ok(c.lines > 0, "Master AI cleared 0 lines");
+    if (lv === "마스터" || lv === "챔피언") {
+      assert.ok(c.lines > 0, lv + " AI cleared 0 lines");
     }
   }
 });

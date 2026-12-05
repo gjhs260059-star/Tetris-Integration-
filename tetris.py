@@ -2463,14 +2463,16 @@ def flash_window(root):
 
 # ==========================================================
 # AI 대전: TetrisAI (순수 Python 휴리스틱) + AIVersusController
-#   모바일 core_v5.8.js TetrisAI 와 4단계 난이도·파라미터·알고리즘 동일
+#   모바일 core_v5.8.js TetrisAI 와 5단계 난이도·파라미터·알고리즘 동일
 #   step_ms ± jitter : 블록 1개당 생각+조작 시간 → PPS ≈ 1000 / step_ms
 #   noise            : 평가값 무작위 흔들림 (판단 실수)
 #   miss / miss_top  : miss 확률로 최선 대신 2~(miss_top+1)위 수를 고름 (조작 실수)
 #   look             : 다음 블록 1개 내다보기 (0/1), look_top = 2수 탐색할 후보 수
 #   hold             : 홀드 사용   style: 0 = 바로바로 줄 지우기, 1 = 우물+테트리스/B2B 공격형
 #   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
-# 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 · APM 3 / 14 / 42 / 67
+#   챔피언 전용      : tslot = T-스핀 자리 만들기 가중치, b2b_w = B2B 유지 가치, inc_w = 대기 방해줄을
+#                      줄 삭제로 막지 못하면 감점(상쇄 우선)
+# 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 / 4.25 · 솔로 APM 3 / 14 / 42 / 67 / 118
 # ==========================================================
 TETRIS_AI_LEVELS = {
     "초급": {"step_ms": 1500, "jitter": 450, "noise": 0.6, "miss": 0.10, "miss_top": 3, "look": 0, "look_top": 0,
@@ -2481,8 +2483,11 @@ TETRIS_AI_LEVELS = {
              "hold": 1, "style": 1, "greed": 1.0, "spin": 0},
     "마스터": {"step_ms": 310, "jitter": 35, "noise": 0.0, "miss": 0.0, "miss_top": 0, "look": 1, "look_top": 8,
               "hold": 1, "style": 1, "greed": 1.0, "spin": 1},
+    "챔피언": {"step_ms": 235, "jitter": 30, "noise": 0.0, "miss": 0.0, "miss_top": 0, "look": 1, "look_top": 10,
+              "hold": 1, "style": 1, "greed": 1.3, "spin": 1, "b2b_w": 1.5, "tslot": 9.0, "inc_w": 0.5},
 }
 AI_WELL = WIDTH - 1
+AI_LEVEL_NAMES = ("초급", "중급", "상급", "마스터", "챔피언")      # AI 대전 난이도 (선택 화면 순서)
 
 
 def _ai_rots():
@@ -2594,18 +2599,47 @@ def _ai_attack(rules, cleared, ts, pc, combo, b2b):
     return atk, nc, difficult
 
 
-def _ai_atk_term(cleared, atk, b2b, greed):
+def _ai_atk_term(cleared, atk, b2b, greed, b2b_w):
     """style 1: 공격 + 공격 없는 줄 지우기 감점 + B2B 유지"""
     v = atk * 1.8 - cleared * 1.0 * greed
     if cleared and atk == 0:
         v -= 1.2 * greed * cleared
     if b2b:
-        v += 0.6
+        v += b2b_w
     return v
 
 
+def _ai_tslot(board, hs):
+    """T-스핀 자리(아래를 향한 T 가 들어갈 홈 + 한쪽 지붕) 중 가장 좋은 것: 2줄 완성 1.0 / 1줄 0.4 / 진행도"""
+    best = 0
+    for x in range(1, WIDTH - 1):
+        y = HEIGHT - hs[x] - 2          # T 의 가로 3칸 줄 (그 아래 (x, y+1) 이 홈 바닥)
+        if y < 1:
+            continue
+        if not board[y + 1][x - 1] or not board[y + 1][x + 1] or board[y][x - 1] or board[y][x + 1]:
+            continue
+        lo = board[y - 1][x - 1] != 0
+        ro = board[y - 1][x + 1] != 0
+        if lo == ro:                     # 지붕은 정확히 한쪽
+            continue
+        if (hs[x + 1] if lo else hs[x - 1]) != HEIGHT - y - 1:     # 반대쪽은 열려 있어야
+            continue
+        f0 = 0
+        f1 = 0
+        for c in range(WIDTH):
+            if board[y][c]:
+                f0 += 1
+            if board[y + 1][c]:
+                f1 += 1
+        v = 1.0 if (f0 == WIDTH - 3 and f1 == WIDTH - 1) else (0.4 if f1 == WIDTH - 1 else 0.0)
+        v += 0.3 * (f0 + f1) / (2 * WIDTH - 4)
+        if v > best:
+            best = v
+    return best
+
+
 class TetrisAI:
-    """4단계 테트리스 AI: 현재(+홀드) 블록의 모든 착지를 평가, 상급↑ 는 다음 블록까지 2수 탐색."""
+    """5단계 테트리스 AI: 현재(+홀드) 블록의 모든 착지를 평가, 상급↑ 는 다음 블록까지 2수 탐색."""
 
     def __init__(self, level="중급", seed=None):
         self.level = level if level in TETRIS_AI_LEVELS else "중급"
@@ -2636,8 +2670,8 @@ class TetrisAI:
         return clear_bonus - agg_h * 0.51 - holes * 0.82 - bump * 0.18
 
     @staticmethod
-    def _eval_board2(board, incoming):
-        """style 1 (중급~마스터): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격"""
+    def _eval_board2(board, incoming, tslot_w=0):
+        """style 1 (중급↑): 오른쪽 우물을 비워 두고 테트리스·T-스핀·B2B 로 공격 (tslot_w > 0: T-스핀 자리 만들기)"""
         hs = []
         holes = 0
         for x in range(WIDTH):
@@ -2679,8 +2713,11 @@ class TetrisAI:
         well_fill = max(0, hs[AI_WELL] - min_o)
         depth = min(4, min_o - hs[AI_WELL])
         danger = max(0, max_h + min(incoming, 10) - 8)
-        return (-agg_h * 0.08 - holes * 1.6 - hole_rows * 1.4 - bump * 0.26 - wells * 0.3 - well_fill * 1.1
-                + max(0, depth) * 0.25 - danger * danger * 0.45)
+        v = (-agg_h * 0.08 - holes * 1.6 - hole_rows * 1.4 - bump * 0.26 - wells * 0.3 - well_fill * 1.1
+             + max(0, depth) * 0.25 - danger * danger * 0.45)
+        if tslot_w > 0 and danger == 0:
+            v += tslot_w * _ai_tslot(board, hs)
+        return v
 
     def plan(self, core):
         """다음 수 결정 → {"hold", "rot", "x", "spin"} 또는 None"""
@@ -2689,6 +2726,9 @@ class TetrisAI:
         limits = getattr(core, "limits", None) or {}
         spin = bool(cfg["spin"]) and not limits.get("no_tspin")
         incoming = core.incoming or 0
+        b2b_w = cfg.get("b2b_w") or 0.6
+        tslot_w = cfg.get("tslot") or 0
+        inc_w = cfg.get("inc_w") or 0
         opts = [{"hold": False, "pi": core.piece_index, "nxt": core.queue[0]}]
         if cfg["hold"] and not limits.get("no_hold") and not core.hold_used:
             if core.hold_index is None:
@@ -2707,8 +2747,10 @@ class TetrisAI:
                     v = self._eval_board(pl[0], pl[1])
                 else:
                     a = _ai_attack(rules, pl[1], mv["ts"], pl[2], core.combo, core.b2b)
-                    v = (_ai_atk_term(pl[1], a[0], a[2], cfg["greed"])
-                         + self._eval_board2(pl[0], max(0, incoming - a[0])))
+                    v = (_ai_atk_term(pl[1], a[0], a[2], cfg["greed"], b2b_w)
+                         + self._eval_board2(pl[0], max(0, incoming - a[0]), tslot_w))
+                    if not pl[1] and inc_w:
+                        v -= min(incoming, rules["max_garbage"]) * inc_w
                 if o["hold"]:
                     v -= 0.05
                 cands.append({"o": o, "mv": mv, "pl": pl, "a": a, "v": v})
@@ -2720,7 +2762,7 @@ class TetrisAI:
             for c in cands:
                 pl, a = c["pl"], c["a"]
                 inc2 = max(0, incoming - (a[0] if a else 0))
-                t1 = 0 if cfg["style"] == 0 else _ai_atk_term(pl[1], a[0], a[2], cfg["greed"])
+                t1 = 0 if cfg["style"] == 0 else _ai_atk_term(pl[1], a[0], a[2], cfg["greed"], b2b_w)
                 best2 = None
                 nxt = c["o"]["nxt"]
                 for mv2 in _ai_moves(pl[0], nxt, spin):
@@ -2731,8 +2773,10 @@ class TetrisAI:
                         v2 = self._eval_board(pl2[0], pl2[1])
                     else:
                         a2 = _ai_attack(rules, pl2[1], mv2["ts"], pl2[2], a[1], a[2])
-                        v2 = (_ai_atk_term(pl2[1], a2[0], a2[2], cfg["greed"])
-                              + self._eval_board2(pl2[0], max(0, inc2 - a2[0])))
+                        v2 = (_ai_atk_term(pl2[1], a2[0], a2[2], cfg["greed"], b2b_w)
+                              + self._eval_board2(pl2[0], max(0, inc2 - a2[0]), tslot_w))
+                        if not pl2[1] and inc_w:
+                            v2 -= min(inc2, rules["max_garbage"]) * inc_w
                     if best2 is None or v2 > best2:
                         best2 = v2
                 c["v"] = t1 + (-1000 if best2 is None else best2) - (0.05 if c["o"]["hold"] else 0)
@@ -2780,7 +2824,7 @@ class TetrisAI:
 
 
 class AIVersusController:
-    """로컬 AI 대전 컨트롤러 (테트리스/뿌요 모든 4가지 조합 + 4단계 난이도 지원)."""
+    """로컬 AI 대전 컨트롤러 (테트리스/뿌요 모든 4가지 조합 + 5단계 난이도 지원)."""
 
     def __init__(self, app):
         self.app = app
@@ -2813,13 +2857,13 @@ class AIVersusController:
                      fg=th["C_CYAN"], anchor="w").pack(fill="x", pady=(0, 8))
 
         refs = {}
-        def row_choices(title, cur_val, choices, on_pick):
+        def row_choices(title, cur_val, choices, on_pick, width=14):
             self.app.section(body, title)
             f = tk.Frame(body, bg=th["C_PANEL"])
             f.pack(fill="x", pady=2)
             btns = {}
             for val, label in choices:
-                b = self.app.make_button(f, label, lambda v=val: on_pick(v), width=14,
+                b = self.app.make_button(f, label, lambda v=val: on_pick(v), width=width,
                                          font=self.app.F(10, True), pady=5)
                 b.pack(side="left", padx=3)
                 btns[val] = b
@@ -2836,8 +2880,8 @@ class AIVersusController:
         game_opts = [("t", "🧱 테트리스")] + ([("p", "🟢 뿌요뿌요")] if PUYO_OK else [])
         row_choices("내 게임", self.my_kind, game_opts, lambda v: (setattr(self, "my_kind", v), paint_sel()))
         row_choices("AI 게임", self.ai_kind, game_opts, lambda v: (setattr(self, "ai_kind", v), paint_sel()))
-        row_choices("AI 난이도", self.ai_level, [(lv, lv) for lv in ("초급", "중급", "상급", "마스터")],
-                    lambda v: (setattr(self, "ai_level", v), paint_sel()))
+        row_choices("AI 난이도", self.ai_level, [(lv, lv) for lv in AI_LEVEL_NAMES],
+                    lambda v: (setattr(self, "ai_level", v), paint_sel()), width=10)
         paint_sel()
 
         self.app.make_button(body, "▶ AI 대전 시작", self.start_ai_match, width=22,
