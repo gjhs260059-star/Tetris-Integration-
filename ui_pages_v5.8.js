@@ -7,7 +7,7 @@
  *   - 업적 (openAchievements)
  *   - 스킨 및 테마 + 커스텀 편집기 (openThemes / buildCustomEditor / setTheme)
  *   - 설정 페이지 + 키보드 바인딩 + 배경 선택 (openSettings / closeSettings / buildSettings / onBgFile)
- *   - 패치 노트 화면 + 업데이트 후 1회 팝업 (openPatchNotes / checkPatchNotes, v5.10.2)
+ *   - 패치 노트 화면 + 업데이트 후 1회 팝업 (openPatchNotes / checkPatchNotes, v5.10.3)
  * Loaded before ui_v5.8.js; instantiated via NT.createUIPages(ctx).
  */
 (function (global) {

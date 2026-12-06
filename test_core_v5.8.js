@@ -664,7 +664,7 @@ test("replay store: QuotaExceeded -> evict oldest unprotected and retry, else nu
 
 // ---- Phase 1 v5.8.0 extensions ----
 test("v5.8 VERSION & DEFAULT_RULES 4 new Puyo keys + backward compat", () => {
-  assert.strictEqual(NT.VERSION, "5.10.2");
+  assert.strictEqual(NT.VERSION, "5.10.3");
   assert.strictEqual(NT.DEFAULT_RULES.puyo_div, 70);
   assert.strictEqual(NT.DEFAULT_RULES.t2p, 6);
   assert.strictEqual(NT.DEFAULT_RULES.p2t, 6);
@@ -729,7 +729,46 @@ test("TetrisAI 5 tiers (초급~챔피언) clear lines & never freeze in awaiting
   }
 });
 
-// ---- v5.10.2 patch notes: patchnotes_v5.10.js must equal patchnotes.py ----
+test("챔피언 (style 2): T-spin slot is taken as a TSD", () => {
+  const c = new NT.GameCore({ seed: 5, level_mode: false, rules: NT.DEFAULT_RULES });
+  const b = emptyBoard();
+  for (let x = 0; x < 10; x++) { if (x !== 4) b[19][x] = 1; if (x < 3 || x > 5) b[18][x] = 2; }
+  b[17][3] = 3; b[17][2] = 3; b[17][1] = 3; b[17][0] = 3;      // overhang over the slot
+  c.board = b; c.queue = [0, 1, 2, 3]; c.hold_index = null; c.spawn(5);
+  const ai = new NT.TetrisAI("챔피언", 1);
+  const out = ai.stepCore(c);
+  assert.ok(out && out.tspin === 2 && out.cleared === 2, "expected T-spin double, got " + JSON.stringify(out && { t: out.tspin, c: out.cleared }));
+});
+
+test("챔피언 (style 2): perfect-clear search finishes a 2-line PC", () => {
+  const c = new NT.GameCore({ seed: 6, level_mode: false, rules: NT.DEFAULT_RULES });
+  const b = emptyBoard();
+  for (let x = 4; x < 10; x++) { b[18][x] = 1; b[19][x] = 1; }
+  c.board = b; c.queue = [3, 6, 4, 2]; c.hold_index = null; c.spawn(3);   // O now, O next
+  c.queue = [3, 6, 4, 2];
+  const ai = new NT.TetrisAI("챔피언", 1);
+  let pc = false;
+  for (let i = 0; i < 2 && !pc; i++) { const o = ai.stepCore(c); pc = !!(o && o.pc); }
+  assert.ok(pc, "no perfect clear");
+});
+
+test("챔피언 (style 2): opener book + PC/TSD early in most games, no top-out in 150 pieces", () => {
+  let good = 0;
+  for (let g = 0; g < 6; g++) {
+    const c = new NT.GameCore({ seed: 900 + g, level_mode: false, rules: NT.DEFAULT_RULES });
+    const ai = new NT.TetrisAI("챔피언", g);
+    let early = false;
+    for (let i = 0; i < 150 && !c.game_over; i++) {
+      ai.stepCore(c);
+      if (i < 30 && (c.stats.pcs > 0 || c.stats.tspin_double > 0)) early = true;
+    }
+    assert.ok(!c.game_over, "champion topped out solo");
+    if (early) good++;
+  }
+  assert.ok(good >= 4, "PC/TSD in the first 30 pieces only in " + good + "/6 games");
+});
+
+// ---- v5.10.3 patch notes: patchnotes_v5.10.js must equal patchnotes.py ----
 test("patch notes JS (patchnotes_v5.10.js) equals patchnotes.py data", () => {
   const pctx = { console };
   pctx.globalThis = pctx;

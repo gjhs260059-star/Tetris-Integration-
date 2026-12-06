@@ -55,7 +55,8 @@
     "상급": { step_ms: 600, jitter: 120, noise: 6.0, miss: 0.02, miss_top: 3, style: 1, fire: 5, pot_w: 40 },
     "마스터": { step_ms: 380, jitter: 50, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 8, pot_w: 45 },
     "챔피언": { step_ms: 300, jitter: 40, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 10, pot_w: 70,
-               look: 1, look_top: 4, harass: 1, hmax: 13, hpen: 10, c2max: 9, waste: 80, inc_danger: 6, fill: 58 }
+               look: 1, look_top: 6, harass: 1, hmax: 13, hpen: 10, c2max: 10, waste: 80, inc_danger: 6, fill: 60,
+               pat: 2, pat_max: 30, inc_big: 30, ctr_min: 4, c2w: 2, h_loss: 1 }
   };
 
   function makeRng(seed) {
@@ -586,7 +587,10 @@
   //                      fire 연쇄 이상이거나 위험할 때만 발화
   //   챔피언 전용      : look = 다음 쌍까지 2수 탐색(look_top 후보), harass = 본선을 안 깎는 2연쇄+ 견제,
   //                      hmax/hpen/c2max = 높이 위험·감점 기준, waste = 작은 연쇄 낭비 감점,
-  //                      inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화
+  //                      inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화,
+  //                      pat = GTR/NEWGTR/SUBMARINE 패턴 북 가중치(pat_max 개 이하일 때), c2w = 3열 높이 감점,
+  //                      inc_big = 무조건 맞불, ctr_min = 중간 방해엔 이 연쇄 이상(또는 전부 상쇄)일 때만 맞불,
+  //                      h_loss = 견제(2~3연쇄)로 본선 잠재력을 이만큼까지 깎아도 됨
   // ==========================================================
   function PuyoAI(level, seed) {
     this.level = AI_LEVELS[level] ? level : "중급";
@@ -739,6 +743,62 @@
     return best;
   }
 
+  // 챔피언 패턴 북 (puyoai mayah pattern.toml 의 GTR · NEWGTR · SUBMARINE 바닥 모양, 좌우 대칭 포함)
+  //   대문자 = 같은 글자는 같은 색 · 다른 글자는 다른 색, '.' '&' = 상관없음. [점수×10, 위→아래 줄]
+  var PAT_SRC = [
+    [105, ["A.....", "ABC...", "AABCC.", "BBC&&."]],
+    [105, ["A.....", "ABC...", "AABCCC", "BBC&&&"]],
+    [75, ["A.C...", "ABC...", "AABC..", "BBC&.."]],
+    [75, ["A.....", "ABC...", "AABC..", "BBCC.."]],
+    [70, ["A.C...", "ABCC..", "AAB&..", "BBC&.."]],
+    [83, ["A.....", "ABC...", "AABC..", "BB.CC."]],
+    [91, ["A.....", "ABC...", "AABCC.", "BB..C."]],
+    [91, ["A.....", "ABC...", "AABCC.", "BB.C.."]],
+    [75, ["A.....", "ABC...", "AAB...", "BBCCC."]],
+    [100, ["A.BC..", "AAABCC", "BBBC&&"]],
+    [100, [".ABC..", "AAABCC", "BBBC&&"]],
+    [80, ["A.BC..", "AAABC.", "BBBCC."]],
+    [80, ["A..C..", "AB.BCC", "AABBC&"]],
+    [80, ["A..C..", "ABCBC.", "AABBC."]]
+  ];
+  var PATS = [];
+  PAT_SRC.forEach(function (src) {
+    for (var m = 0; m < 2; m++) {
+      var cells = [], y0 = PUYO_TOTAL_H - src[1].length;
+      for (var r = 0; r < src[1].length; r++) {
+        for (var x = 0; x < PUYO_W; x++) {
+          var ch = src[1][r].charCodeAt(x) - 65;
+          if (ch >= 0 && ch < 26) cells.push([m ? PUYO_W - 1 - x : x, y0 + r, ch]);
+        }
+      }
+      PATS.push({ score: src[0], cells: cells });
+    }
+  });
+
+  /** best pattern-book match: score×10 × (matched cells / pattern cells), 0 if no pattern fits */
+  function aiPattern(board) {
+    var best = 0;
+    for (var p = 0; p < PATS.length; p++) {
+      var P = PATS[p], asg = [0, 0, 0], used = [0, 0, 0, 0, 0, 0], n = 0, ok = true;
+      for (var i = 0; i < P.cells.length; i++) {
+        var cl = P.cells[i], c = board[cl[1]][cl[0]];
+        if (c === 0) continue;
+        if (c === OJAMA_COLOR) { ok = false; break; }
+        var v = cl[2];
+        if (asg[v] === 0) {
+          if (used[c]) { ok = false; break; }
+          asg[v] = c; used[c] = 1;
+        } else if (asg[v] !== c) { ok = false; break; }
+        n++;
+      }
+      if (ok) {
+        var val = P.score * n / P.cells.length;
+        if (val > best) best = val;
+      }
+    }
+    return best;
+  }
+
   /** style 0 (초급): PC v5.9 평가식 그대로 */
   PA._evalBoard = function (board, chainScore, chains) {
     var heights = [], adjSame = 0;
@@ -799,16 +859,23 @@
     var danger = incoming >= (cfg.inc_danger || 12) || maxH >= hmax || col2H >= (cfg.c2max || hmax - 1) ||
       pre >= (cfg.fill || 99);
     var pot = aiPotential(board);
-    var fireV = 0;
+    var fireV = 0, extra = 0;
+    if (cfg.pat) {
+      // 챔피언: 작은 방해(inc_danger~inc_big)는 맞받아칠 만할 때만 (다 상쇄되거나 ctr_min 연쇄 이상), 큰 방해는 무조건 맞불
+      var oj = Math.floor(chainScore / div);
+      danger = incoming >= cfg.inc_big || maxH >= hmax || col2H >= cfg.c2max || pre >= cfg.fill ||
+        (incoming >= cfg.inc_danger && (oj >= incoming || chains >= cfg.ctr_min));
+      if (pre <= cfg.pat_max) extra += cfg.pat * aiPattern(board);
+    }
     if (chains > 0) {
       if (chains >= cfg.fire || danger) fireV = chains * 80.0 + chainScore * 0.04;
-      else if (pot0 >= 0 && chains >= 2 && pot >= pot0) fireV = chains * 40.0 + chainScore * 0.03;
+      else if (pot0 >= 0 && chains >= 2 && pot >= pot0 - (cfg.h_loss || 0)) fireV = chains * 40.0 + chainScore * 0.03;
       else fireV = -(cfg.waste || 30.0) * chains;
       fireV += Math.min(incoming, Math.floor(chainScore / div)) * 20.0;
     }
-    return [fireV, pot * cfg.pot_w + adjSame * 6.0 - bump * 3.0 - col2H * 10.0
+    return [fireV, pot * cfg.pot_w + adjSame * 6.0 - bump * 3.0 - col2H * (cfg.c2w === undefined ? 10.0 : cfg.c2w)
             - Math.max(0, maxH - (cfg.hpen || hmax)) * 25.0 - Math.max(0, col2H - (cfg.c2max || 99) + 2) * 60.0
-            - ojama * 4.0 - deathPen];
+            - ojama * 4.0 - deathPen + extra];
   };
 
   PA._evalBuild = function (board, chainScore, chains, incoming, div) {
@@ -922,7 +989,7 @@
   };
 
   NT.Puyo = {
-    VERSION: "5.10.2",
+    VERSION: "5.10.3",
     W: PUYO_W, VISIBLE_H: PUYO_VISIBLE_H, TOTAL_H: PUYO_TOTAL_H,
     SPAWN_X: SPAWN_X, DEAD_ROW: DEAD_ROW, NUM_COLORS: NUM_COLORS, OJAMA_COLOR: OJAMA_COLOR,
     DIR_OFFSETS: DIR_OFFSETS, ALL_CLEAR_BONUS: ALL_CLEAR_BONUS,

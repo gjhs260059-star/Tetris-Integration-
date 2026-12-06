@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON CYBERPUNK TETRIS v5.10.2 (Tkinter)
+NEON CYBERPUNK TETRIS v5.10.3 (Tkinter)
 ----------------------------------
 [v2 기능 그대로 유지]
   7-bag / NEXT 3개 / HOLD / 고스트 / 락 딜레이 / SRS 월킥 / 콤보 / B2B / 레벨 모드 ON·OFF
@@ -74,7 +74,7 @@ except ImportError:
     except Exception as e:
         print(f"[경고] Pillow 설치 실패: {e}")
 
-VERSION = "5.10.2"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
+VERSION = "5.10.3"                # 버전 표기 (시멘틱 버저닝, 멀티플레이는 MAJOR.MINOR 가 같으면 접속 가능)
 
 
 class _NullNetworkManager:
@@ -2484,9 +2484,10 @@ def flash_window(root):
 #   look             : 다음 블록 1개 내다보기 (0/1), look_top = 2수 탐색할 후보 수
 #   hold             : 홀드 사용   style: 0 = 바로바로 줄 지우기, 1 = 우물+테트리스/B2B 공격형
 #   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
-#   챔피언 전용      : tslot = T-스핀 자리 만들기 가중치, b2b_w = B2B 유지 가치, inc_w = 대기 방해줄을
-#                      줄 삭제로 막지 못하면 감점(상쇄 우선)
-# 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 / 4.25 · 솔로 APM 3 / 14 / 42 / 67 / 118
+#   챔피언 전용      : style 2 = 아래 "챔피언 (style 2)" 탐색형 AI — beam × depth 빔 탐색,
+#                      book = 오프너 북, pc_budget = 퍼펙트 클리어 탐색 노드 수
+# 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 / 4.2 · 솔로 APM 3 / 14 / 42 / 67 / 160
+#                            (챔피언 1:1 APM ≈ 145, TSD ≈ 11/분)
 # ==========================================================
 TETRIS_AI_LEVELS = {
     "초급": {"step_ms": 1500, "jitter": 450, "noise": 0.6, "miss": 0.10, "miss_top": 3, "look": 0, "look_top": 0,
@@ -2498,7 +2499,7 @@ TETRIS_AI_LEVELS = {
     "마스터": {"step_ms": 310, "jitter": 35, "noise": 0.0, "miss": 0.0, "miss_top": 0, "look": 1, "look_top": 8,
               "hold": 1, "style": 1, "greed": 1.0, "spin": 1},
     "챔피언": {"step_ms": 235, "jitter": 30, "noise": 0.0, "miss": 0.0, "miss_top": 0, "look": 1, "look_top": 10,
-              "hold": 1, "style": 1, "greed": 1.3, "spin": 1, "b2b_w": 1.5, "tslot": 9.0, "inc_w": 0.5},
+              "hold": 1, "style": 2, "greed": 1.3, "spin": 1, "beam": 10, "depth": 4, "book": 1, "pc_budget": 60},
 }
 AI_WELL = WIDTH - 1
 AI_LEVEL_NAMES = ("초급", "중급", "상급", "마스터", "챔피언")      # AI 대전 난이도 (선택 화면 순서)
@@ -2652,6 +2653,642 @@ def _ai_tslot(board, hs):
     return best
 
 
+# ----------------------------------------------------------
+# 챔피언 (style 2) — 세계 상위권 플레이 방식을 흉내 낸 탐색형 AI (모바일 core_v5.8.js 와 같은 정수 연산)
+#   · 평가식: Cold Clear(MinusKelvin) 기본 가중치 구조 — 높이/요철/행 전환/구멍(덮인 칸)/우물 +
+#     T-스핀 자리(가상의 T 를 넣어 지운 뒤 나머지 판을 평가), B2B 유지, 콤보, 퍼펙트 클리어, T 낭비 감점
+#   · 빔 탐색: 현재 블록 + 홀드 + NEXT 3개, 폭 beam × 깊이 depth
+#   · 오프너 북(harddrop.com wiki): PCO(퍼펙트 클리어 오프너, I 세로/I 홀드), TKI-3(개막 TSD), MKO 쌓기
+#   · 낮은 판에서는 퍼펙트 클리어 탐색(PC solver, 하드드롭+T-스핀만)
+#   · 방해줄: 대기 중인 줄은 탐색 안에서 실제로 밀어 올려 보고(구멍 = 가장 낮은 열), 상쇄를 계산
+# ----------------------------------------------------------
+PRO_FULL = (1 << WIDTH) - 1
+PRO_POP = [bin(i).count("1") for i in range(4096)]
+PRO_W = {
+    "b2b": 52, "bump": -24, "bump_sq": -7, "row_tr": -5, "height": -39, "top_half": -150, "top_quarter": -511,
+    "jeopardy": -11, "cavity": -173, "cavity_sq": -3, "overhang": -34, "overhang_sq": -1, "covered": -17,
+    "covered_sq": -1, "tslot": (8, 148, 192, 407), "well_depth": 57, "max_well": 6,
+    "well_col": (20, 23, 20, 50, 59, 21, 59, 10, -10, 24),
+    "wasted_t": -152, "b2b_clear": 104, "clear": (0, -200, -150, -100, 390), "tspin": (0, 121, 410, 602),
+    "pc": 999, "combo": 150, "atk": 0, "death": -100000,
+}
+
+
+def _pro_piece(sh):
+    rows, cols = [], []
+    for r, line in enumerate(sh):
+        m = 0
+        for c, v in enumerate(line):
+            if v:
+                m |= 1 << c
+        if m:
+            rows.append((r, m))
+    for c in range(len(sh[0])):
+        lo = -1
+        for r in range(len(sh)):
+            if sh[r][c]:
+                lo = r
+        if lo >= 0:
+            cols.append((c, lo))
+    minc, maxc = cols[0][0], cols[-1][0]
+    # 가능한 x 마다 미리 밀어 둔 줄 마스크: {x: ((dy, mask), ...)}
+    sx = {}
+    for x in range(-minc, WIDTH - maxc):
+        sx[x] = tuple((dy, (m << x) if x >= 0 else (m >> -x)) for dy, m in rows)
+    return {"rows": rows, "cols": cols, "minc": minc, "maxc": maxc, "sx": sx}
+
+
+PRO_P = [[_pro_piece(sh) for sh in rots] for rots in AI_ROTS]
+PRO_KICKS = {k: tuple(tuple(v) for v in vv) for k, vv in JLSTZ_KICKS.items()}
+
+
+PRO_COLS = [tuple(x for x in range(WIDTH) if (m >> x) & 1) for m in range(1 << WIDTH)]
+
+
+def _pro_bits(board):
+    out = []
+    for row in board:
+        m = 0
+        for x in range(WIDTH):
+            if row[x]:
+                m |= 1 << x
+        out.append(m)
+    return out
+
+
+def _pro_tops(b):
+    """각 열의 첫 블록 행 (빈 열 = HEIGHT)"""
+    t = [HEIGHT] * WIDTH
+    seen = 0
+    cols = PRO_COLS
+    for y in range(HEIGHT):
+        n = b[y] & ~seen
+        if n:
+            for x in cols[n]:
+                t[x] = y
+            seen |= n
+            if seen == PRO_FULL:
+                break
+    return t
+
+
+def _pro_collide(b, p, x, y):
+    sx = p["sx"].get(x)
+    if sx is None:
+        return True
+    for dy, m in sx:
+        yy = y + dy
+        if yy >= HEIGHT:
+            return True
+        if yy >= 0 and b[yy] & m:
+            return True
+    return False
+
+
+def _pro_filled(b, x, y):
+    return x < 0 or x >= WIDTH or y >= HEIGHT or (y >= 0 and (b[y] >> x) & 1 == 1)
+
+
+def _pro_tspin(b, x, y, rot, kick):
+    filled = ((_pro_filled(b, x, y) + _pro_filled(b, x + 2, y)) + _pro_filled(b, x, y + 2)) + _pro_filled(b, x + 2, y + 2)
+    if filled < 3:
+        return 0
+    fc = FRONT_CORNERS[rot]
+    front = _pro_filled(b, x + fc[0][0], y + fc[0][1]) and _pro_filled(b, x + fc[1][0], y + fc[1][1])
+    return 2 if (front or kick == 4) else 1
+
+
+def _pro_drop(tops, p, x, y0):
+    """하드 드롭 착지 행 (열 꼭대기 기준), 나올 수 없으면 -99"""
+    y = HEIGHT
+    for c, lo in p["cols"]:
+        v = tops[x + c] - 1 - lo
+        if v < y:
+            y = v
+    return -99 if y < y0 else y
+
+
+def _pro_moves(b, tops, pi, spin):
+    """하드 드롭 착지 (+ T-스핀 회전) 전부 → [(r, x, y, px, nr, spin, ts)]"""
+    res = []
+    y0 = -1 if pi == 0 else 0
+    for r in range(1 if pi == 3 else 4):
+        p = PRO_P[pi][r]
+        cols = p["cols"]
+        for x in range(-p["minc"], WIDTH - p["maxc"]):
+            y = HEIGHT
+            for c, lo in cols:
+                v = tops[x + c] - 1 - lo
+                if v < y:
+                    y = v
+            if y < y0:
+                continue
+            res.append((r, x, y, x, r, 0, 0))
+            if spin and pi == 5:
+                for d in (1, -1):
+                    nr = (r + d) % 4
+                    p2 = PRO_P[5][nr]
+                    ki = -1
+                    kx = ky = 0
+                    for k, (dx, dy) in enumerate(PRO_KICKS[(r, nr)]):
+                        if not _pro_collide(b, p2, x + dx, y - dy):
+                            kx, ky, ki = x + dx, y - dy, k
+                            break
+                    if ki < 0 or not _pro_collide(b, p2, kx, ky + 1):
+                        continue
+                    if _pro_tspin(b, kx, ky, nr, ki) == 2:
+                        res.append((r, x, ky, kx, nr, d, 2))
+    return res
+
+
+def _pro_place(b, mv, pi):
+    """고정 → (판, 지운 줄, 퍼펙트) 또는 None (lock-out)"""
+    nb = b[:]
+    y = mv[2]
+    for dy, m in PRO_P[pi][mv[4]]["sx"][mv[3]]:
+        yy = y + dy
+        if yy < 0:
+            return None
+        nb[yy] |= m
+    cleared = nb.count(PRO_FULL)
+    if cleared:
+        nb = [0] * cleared + [r for r in nb if r != PRO_FULL]
+    return nb, cleared, cleared > 0 and nb[HEIGHT - 1] == 0
+
+
+def _pro_reach_spin(b, tops, nr, px, py):
+    """T 가 (하드 드롭 → 회전 1번) 으로 (nr, px, py) 에 들어갈 수 있나 → 킥 번호 또는 -1"""
+    p2 = PRO_P[5][nr]
+    for d in (1, -1):
+        r = (nr - d) % 4
+        p = PRO_P[5][r]
+        kicks = PRO_KICKS[(r, nr)]
+        for k in range(len(kicks)):
+            sx = px - kicks[k][0]
+            sy = py + kicks[k][1]
+            if sx + p["minc"] < 0 or sx + p["maxc"] >= WIDTH:
+                continue
+            if _pro_drop(tops, p, sx, 0) != sy:
+                continue
+            ok = True
+            for j in range(k):
+                if not _pro_collide(b, p2, sx + kicks[j][0], sy - kicks[j][1]):
+                    ok = False
+                    break
+            if ok:
+                return k
+    return -1
+
+
+_PRO_REACH = {}
+
+
+def _pro_find_slot(b, tops):
+    """들어갈 수 있는 가장 좋은 T-스핀 자리 (TSD/TST/STSD…) → (줄 수, 가상 T 를 넣고 지운 판) 또는 None"""
+    best = None
+    for x in range(1, WIDTH - 1):
+        tx = tops[x]
+        yc = tx - 2                         # T 중심 행 (맨 아래 칸 = (x, yc + 1))
+        if yc < 1 or tops[x - 1] >= tx or tops[x + 1] >= tx:   # 양옆이 더 높은 구덩이만
+            continue
+        px, py = x - 1, yc - 1
+        for nr in (1, 2, 3):
+            sx = PRO_P[5][nr]["sx"][px]
+            okc = True
+            for dy, m in sx:
+                if b[py + dy] & m:
+                    okc = False
+                    break
+            if not okc:
+                continue
+            n = 0
+            for dy, m in sx:
+                if (b[py + dy] | m) == PRO_FULL:
+                    n += 1
+            if n == 0 or (best is not None and n <= best[0]):
+                continue
+            r0, r2 = b[py] >> px, b[py + 2] >> px   # 네 모서리 중 3칸 이상 (판 안쪽이라 비트로 바로)
+            if (r0 & 1) + ((r0 >> 2) & 1) + (r2 & 1) + ((r2 >> 2) & 1) < 3:
+                continue
+            rk = (nr, px, py, tuple(tops[max(0, px - 1):px + 4]), tuple(b[max(0, py - 4):py + 7]))
+            k = _PRO_REACH.get(rk)               # 결과는 이 주변 칸들로만 정해짐 → 같은 수 계산 안에서 재사용 (속도용)
+            if k is None:
+                k = _PRO_REACH[rk] = _pro_reach_spin(b, tops, nr, px, py)
+            if k < 0 or _pro_tspin(b, px, py, nr, k) != 2:
+                continue
+            best = (n, nr, px, py)
+    if best is None:
+        return None
+    return best[0], _pro_place(b, (0, 0, best[3], best[2], best[1], 0, 0), 5)[0]
+
+
+def _pro_eval(b, inc):
+    """판 가치 (정수, Cold Clear 방식). inc = 아직 대기 중인 방해줄"""
+    W = PRO_W
+    v = 0
+    tops = _pro_tops(b)
+    for _ in range(2):                      # T-스핀 자리: 가상으로 채워 지운 뒤 남은 판을 평가
+        s = _pro_find_slot(b, tops)
+        if s is None:
+            break
+        v += W["tslot"][s[0]]
+        b = s[1]
+        tops = _pro_tops(b)
+        if s[0] < 2:
+            break
+    h = [HEIGHT - t for t in tops]
+    top = min(tops)
+    max_h = HEIGHT - top
+    well = tops.index(max(tops))
+    depth = 0
+    wm = PRO_FULL ^ (1 << well)
+    y = tops[well] - 1
+    while y >= 0 and b[y] == wm:
+        depth += 1
+        y -= 1
+    v += W["well_depth"] * min(depth, W["max_well"]) + W["well_col"][well]
+    bump = bump_sq = 0
+    prev = 1 if well == 0 else 0
+    for i in range(1, WIDTH):
+        if i == well:
+            continue
+        d = h[prev] - h[i]
+        if d < 0:
+            d = -d
+        bump += d
+        bump_sq += d * d
+        prev = i
+    v += W["bump"] * bump + W["bump_sq"] * bump_sq
+    trans = above = cav = ovh = cov = cov_sq = 0
+    pop = PRO_POP
+    wall = 1 | (1 << (WIDTH + 1))
+    for ry in range(top, HEIGHT):
+        row = b[ry]
+        e = (row << 1) | wall
+        trans += pop[(e ^ (e >> 1)) & 2047]
+        holes = above & ~row
+        above |= row
+        if holes:
+            for hx in PRO_COLS[holes]:
+                if (hx > 0 and tops[hx - 1] > ry) or (hx < WIDTH - 1 and tops[hx + 1] > ry):
+                    ovh += 1
+                else:
+                    cav += 1
+                c = ry - tops[hx]
+                if c > 6:
+                    c = 6
+                cov += c
+                cov_sq += c * c
+    v += (W["row_tr"] * trans + W["cavity"] * cav + W["cavity_sq"] * cav * cav + W["overhang"] * ovh
+          + W["overhang_sq"] * ovh * ovh + W["covered"] * cov + W["covered_sq"] * cov_sq)
+    hh = max_h + inc
+    v += (W["height"] * hh + W["top_half"] * max(0, hh - 10) + W["top_quarter"] * max(0, hh - 15)
+          + W["jeopardy"] * inc)
+    return v
+
+
+def _pro_garbage(b, n):
+    """방해줄 n 줄 밀어 올리기 (구멍 = 가장 낮은 열) → 새 판 또는 None (꼭대기 넘침)"""
+    tops = _pro_tops(b)
+    hole = 0
+    for x in range(1, WIDTH):
+        if tops[x] > tops[hole]:
+            hole = x
+    for i in range(n):
+        if b[i]:
+            return None
+    return b[n:] + [PRO_FULL ^ (1 << hole)] * n
+
+
+def _pro_reward(rules, cleared, pc, ts, pi, b2b, combo, atk):
+    """한 수의 보상 (Cold Clear 의 acc 부분)"""
+    W = PRO_W
+    v = 0
+    if pc:
+        v += W["pc"]
+    elif ts == 2:
+        v += W["tspin"][min(cleared, 3)]
+    else:
+        v += W["clear"][cleared]
+    if cleared and b2b and (ts == 2 or cleared == 4):
+        v += W["b2b_clear"]
+    if cleared:
+        v += W["combo"] * round(COMBO_ATTACK[min(combo, len(COMBO_ATTACK) - 1)] * rules["combo_pct"] / 100.0)
+    if pi == 5 and ts != 2:
+        v += W["wasted_t"]
+    return v + W["atk"] * atk
+
+
+def _pro_opts(cur, hold, qi, queue, can_hold):
+    """탐색 노드에서 쓸 블록: [(pi, 새 홀드, 다음 현재 블록, 다음 qi, 홀드했나)]"""
+    nq = len(queue)
+    o = [(cur, hold, queue[qi] if qi < nq else -1, qi + 1, False)]
+    if can_hold:
+        if hold == -1:
+            if qi < nq:
+                o.append((queue[qi], cur, queue[qi + 1] if qi + 1 < nq else -1, qi + 2, True))
+        elif hold != cur:
+            o.append((hold, cur, queue[qi] if qi < nq else -1, qi + 1, True))
+    return o
+
+
+def _pro_beam(b0, cur, hold, queue, can_hold, combo, b2b, inc, rules, spin, width, depth):
+    """현재 + 홀드 + NEXT 빔 탐색 → {"hold","rot","x","spin"} 또는 None"""
+    W = PRO_W
+    max_g = rules["max_garbage"]
+    w_b2b = W["b2b"]
+    w_waste = W["wasted_t"] + W["clear"][0]
+    # 노드: [v, b, cur, hold, qi, combo, b2b, inc, acc, root]
+    level = [[0, b0, cur, hold, 0, combo, b2b, inc, 0, None]]
+    memo = {}                               # 같은 판 평가 재사용 (홀드 순서만 다른 수순 등)
+    _PRO_REACH.clear()
+    for d in range(depth):
+        kids = []
+        for nd in level:
+            if nd[2] < 0:
+                kids.append(nd)
+                continue
+            nb0 = nd[1]
+            tops = _pro_tops(nb0)
+            ncombo, nb2b, ninc, nacc = nd[5], nd[6], nd[7], nd[8]
+            for pi, nhold, ncur, nqi, held in _pro_opts(nd[2], nd[3], nd[4], queue, d > 0 or can_hold):
+                for mv in _pro_moves(nb0, tops, pi, spin):
+                    pl = _pro_place(nb0, mv, pi)
+                    if pl is None:
+                        continue
+                    nb, cl, pc = pl
+                    ts = mv[6]
+                    if cl:
+                        atk, cmb, bb = _ai_attack(rules, cl, ts, pc, ncombo, nb2b)
+                        acc = nacc + _pro_reward(rules, cl, pc, ts, pi, nb2b, cmb, atk)
+                        inc2 = ninc - atk
+                        if inc2 < 0:
+                            inc2 = 0
+                    else:                       # 안 지우는 수 (대부분): _ai_attack / _pro_reward 의 빠른 길
+                        cmb, bb, inc2 = -1, nb2b, ninc
+                        acc = nacc + w_waste if (pi == 5 and ts != 2) else nacc
+                    if not cl and inc2 > 0:
+                        g = min(inc2, max_g)
+                        gb = _pro_garbage(nb, g)
+                        inc2 -= g
+                        if gb is not None:
+                            nb = gb
+                        else:
+                            acc += W["death"]
+                    if mv[2] < 1 and pi != 0:
+                        acc += W["death"]
+                    root = nd[9] or {"hold": held, "rot": mv[0], "x": mv[1], "spin": mv[5]}
+                    tb = tuple(nb)
+                    ev = memo.get((tb, inc2))
+                    if ev is None:
+                        ev = memo[(tb, inc2)] = _pro_eval(nb, inc2)
+                    kids.append([acc + ev + (w_b2b if bb else 0), nb, ncur, nhold, nqi, cmb, bb, inc2, acc, root, tb])
+        if not kids:
+            break
+        kids.sort(key=lambda k: -k[0])
+        seen = set()
+        nxt = []
+        for k in kids:
+            key = (k[10], k[3], k[2]) if len(k) > 10 else (tuple(k[1]), k[3], k[2])
+            if key in seen:
+                continue
+            seen.add(key)
+            nxt.append(k)
+            if len(nxt) >= width:
+                break
+        level = nxt
+    return level[0][9] if level and level[0][9] else None
+
+
+PRO_IKICKS = {k: tuple(tuple(v) for v in vv) for k, vv in I_KICKS.items()}
+
+
+def _pro_moves_all(b, tops, pi):
+    """PC 탐색용: 하드 드롭 + 떨어진 뒤 회전 1번 (S/Z/J/L/I/T 스핀, GameCore 와 같은 킥)"""
+    res = _pro_moves(b, tops, pi, False)
+    if pi == 3:
+        return res
+    table = PRO_IKICKS if pi == 0 else PRO_KICKS
+    y0 = -1 if pi == 0 else 0
+    for m in res[:]:
+        r, x, y = m[0], m[1], m[2]
+        for d in (1, -1):
+            nr = (r + d) % 4
+            p2 = PRO_P[pi][nr]
+            ki = -1
+            kx = ky = 0
+            for k, (dx, dy) in enumerate(table[(r, nr)]):
+                if not _pro_collide(b, p2, x + dx, y - dy):
+                    kx, ky, ki = x + dx, y - dy, k
+                    break
+            if ki < 0:
+                continue
+            while not _pro_collide(b, p2, kx, ky + 1):
+                ky += 1
+            if _pro_drop(tops, p2, kx, y0) == ky:      # 그냥 떨어뜨려도 되는 자리
+                continue
+            res.append((r, x, ky, kx, nr, d, 0))
+    return res
+
+
+def _pro_covered(b, left):
+    """아래 left 줄에서 위가 막힌 빈칸 수"""
+    above = n = 0
+    for y in range(HEIGHT):
+        if y >= HEIGHT - left:
+            n += PRO_POP[above & ~b[y] & PRO_FULL]
+        above |= b[y]
+    return n
+
+
+def _pro_pc(b, cur, hold, queue, can_hold, spin, budget):
+    """낮은 판에서 퍼펙트 클리어 탐색 (하드드롭 + 회전 1번 스핀) → {"hold","rot","x","spin"} 또는 None"""
+    filled = sum(PRO_POP[r] for r in b)
+    tops0 = _pro_tops(b)
+    max_h = HEIGHT - min(tops0)
+    if not filled or max_h > 4:
+        return None
+    rows = -1
+    for hgt in range(max(2, max_h), 5):
+        need = WIDTH * hgt - filled
+        if need % 4 == 0 and need // 4 <= len(queue) + 1 + (1 if hold >= 0 else 0):
+            rows = hgt
+            break
+    if rows < 0:
+        return None
+    cnt = [0]
+
+    def dfs(bb, cur2, hold2, qi, left, can_h):
+        if cur2 < 0 or cnt[0] >= budget:
+            return None
+        cnt[0] += 1
+        tops = _pro_tops(bb)
+        lim = HEIGHT - left
+        cov0 = _pro_covered(bb, left)
+        for pi, nhold, ncur, nqi, held in _pro_opts(cur2, hold2, qi, queue, can_h):
+            top_dy = PRO_P[pi]
+            for mv in (_pro_moves_all(bb, tops, pi) if spin else _pro_moves(bb, tops, pi, False)):
+                if mv[2] + top_dy[mv[4]]["rows"][0][0] < lim:
+                    continue
+                pl = _pro_place(bb, mv, pi)
+                if pl is None:
+                    continue
+                mine = {"hold": held, "rot": mv[0], "x": mv[1], "spin": mv[5]}
+                if pl[2]:
+                    return mine
+                left2 = left - pl[1]
+                nb = pl[0]
+                if _pro_covered(nb, left2) > cov0:          # 새 칸을 묻지 않음
+                    continue
+                if dfs(nb, ncur, nhold, nqi, left2, True):
+                    return mine
+        return None
+
+    return dfs(b, cur, hold, 0, rows, can_hold)
+
+
+# ---- 오프너 북 (harddrop.com wiki 그림; 오프너가 말하는 대로 T/I 는 홀드에 보관) ----
+PRO_BOOK_SRC = (
+    (0, ("LLL.....SS", "LOO....SST", "JOO...ZZTT", "JJJ....ZZT")),       # PCO (I 홀드)
+    (-1, ("LLLI....SS", "LOOI...SST", "JOOI..ZZTT", "JJJI...ZZT")),      # PCO (I 세로)
+    (5, ("L..ZZ.S...", "L...ZZSSOO", "LL.IIIISOO")),                     # TKI-3 (첫 T 로 TSD)
+    (5, ("S.....Z..I", "SS...ZZ..I", "JS...ZLOOI", "JJJ.LLLOOI")),       # MKO 쌓기
+)
+
+
+def _pro_build_book():
+    letters = "IJLOSTZ"
+    mir = {"I": "I", "J": "L", "L": "J", "O": "O", "S": "Z", "T": "T", "Z": "S"}
+    out = []
+    for keep, src in PRO_BOOK_SRC:
+        for m in range(2):
+            rows = ["".join(mir.get(ch, ch) for ch in reversed(r)) for r in src] if m else list(src)
+            y0 = HEIGHT - len(rows)
+            allm = [0] * HEIGHT
+            pcs = []
+            for li in range(7):
+                cells = [(x, y0 + ry) for ry, r in enumerate(rows) for x in range(WIDTH) if r[x] == letters[li]]
+                if not cells:
+                    continue
+                mask = [0] * HEIGHT
+                for cx, cy in cells:
+                    mask[cy] |= 1 << cx
+                    allm[cy] |= 1 << cx
+                found = None
+                for r in range(1 if li == 3 else 4):
+                    p = PRO_P[li][r]
+                    for px in range(-p["minc"], WIDTH - p["maxc"]):
+                        for py in range(-1, HEIGHT):
+                            ok = True
+                            for dy, mm in p["sx"][px]:
+                                yy = py + dy
+                                if yy < 0 or yy >= HEIGHT or mask[yy] != mm:
+                                    ok = False
+                                    break
+                            if ok and sum(PRO_POP[v] for v in mask) == 4:
+                                found = {"pi": li, "r": r, "px": px, "py": py, "mask": mask, "cells": cells}
+                                break
+                        if found:
+                            break
+                    if found:
+                        break
+                if not found:
+                    raise ValueError("opener book: piece " + letters[li])
+                pcs.append(found)
+            out.append({"keep": keep, "all": allm, "pcs": pcs})
+    return out
+
+
+PRO_BOOK = _pro_build_book()
+
+
+def _pro_book_fit(bk, b, placed, pi):
+    """지금 정확히 그 자리에 떨어지고 남은 칸들의 하늘을 막지 않는, 아직 안 놓은 오프너 블록 번호 (없으면 -1)"""
+    if pi < 0:
+        return -1
+    tops = _pro_tops(b)
+    pcs = bk["pcs"]
+    for i, q in enumerate(pcs):
+        if placed[i] or q["pi"] != pi:
+            continue
+        if _pro_drop(tops, PRO_P[pi][q["r"]], q["px"], -1 if pi == 0 else 0) != q["py"]:
+            continue
+        ok = True
+        for j, q2 in enumerate(pcs):
+            if placed[j] or j == i:
+                continue
+            for cx, cy in q2["cells"]:
+                for yy in range(cy):
+                    if ((b[yy] | q["mask"][yy]) >> cx) & 1:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if not ok:
+                break
+        if ok:
+            return i
+    return -1
+
+
+def _pro_book_run(bk, b, placed, cur, hold, qi, queue, can_hold):
+    """아는 블록들로 욕심껏 미리 놓아 봄 → 첫 수, 막히면 None"""
+    first = None
+    nq = len(queue)
+    while cur >= 0:
+        held = False
+        i = _pro_book_fit(bk, b, placed, cur)
+        if i >= 0:
+            ncur, nhold, nqi = (queue[qi] if qi < nq else -1), hold, qi + 1
+        elif can_hold and hold == -1 and qi < nq and _pro_book_fit(bk, b, placed, queue[qi]) >= 0:
+            i = _pro_book_fit(bk, b, placed, queue[qi])
+            held = True
+            ncur, nhold, nqi = (queue[qi + 1] if qi + 1 < nq else -1), cur, qi + 2
+        elif can_hold and hold >= 0 and hold != cur and _pro_book_fit(bk, b, placed, hold) >= 0:
+            i = _pro_book_fit(bk, b, placed, hold)
+            held = True
+            ncur, nhold, nqi = (queue[qi] if qi < nq else -1), cur, qi + 1
+        else:
+            return None
+        q = bk["pcs"][i]
+        if first is None:
+            first = {"hold": held, "rot": q["r"], "x": q["px"], "spin": 0}
+        for y in range(HEIGHT):
+            b[y] |= q["mask"][y]
+        placed[i] = True
+        if all(placed):
+            return first
+        cur, hold, qi, can_hold = ncur, nhold, nqi, True
+    return first
+
+
+def _pro_book(b, cur, hold, queue, can_hold):
+    """오프너 북 수 (상태 없음: 판을 보고 어디까지 왔는지 판단) → {"hold","rot","x","spin"} 또는 None"""
+    for bk in PRO_BOOK:
+        allm = bk["all"]
+        if any(b[y] & ~allm[y] for y in range(HEIGHT)):
+            continue
+        placed = []
+        ok = True
+        left = 0
+        for q in bk["pcs"]:
+            n = 0
+            for cx, cy in q["cells"]:
+                n += (b[cy] >> cx) & 1
+            if n != 0 and n != 4:
+                ok = False
+                break
+            placed.append(n == 4)
+            if n == 0:
+                left += 1
+        if not ok or not left:
+            continue
+        first = _pro_book_run(bk, b[:], placed, cur, hold, 0, queue, can_hold)
+        if first:
+            return first
+    return None
+
+
 class TetrisAI:
     """5단계 테트리스 AI: 현재(+홀드) 블록의 모든 착지를 평가, 상급↑ 는 다음 블록까지 2수 탐색."""
 
@@ -2736,6 +3373,11 @@ class TetrisAI:
     def plan(self, core):
         """다음 수 결정 → {"hold", "rot", "x", "spin"} 또는 None"""
         cfg = self.cfg
+        if cfg["style"] == 2:
+            pro = self._plan_pro(core)
+            if cfg["jitter"] > 0:
+                self.cfg["step_ms"] = int(math.floor(self.base_ms + self.rng.uniform(-cfg["jitter"], cfg["jitter"]) + 0.5))
+            return pro
         rules = getattr(core, "rules", None) or DEFAULT_RULES
         limits = getattr(core, "limits", None) or {}
         spin = bool(cfg["spin"]) and not limits.get("no_tspin")
@@ -2804,6 +3446,27 @@ class TetrisAI:
         if cfg["jitter"] > 0:
             self.cfg["step_ms"] = int(math.floor(self.base_ms + self.rng.uniform(-cfg["jitter"], cfg["jitter"]) + 0.5))
         return {"hold": pick["o"]["hold"], "rot": pick["mv"]["r"], "x": pick["mv"]["x"], "spin": pick["mv"]["spin"]}
+
+    def _plan_pro(self, core):
+        """챔피언: 오프너 북 → 퍼펙트 클리어 탐색 → 빔 탐색"""
+        cfg = self.cfg
+        rules = getattr(core, "rules", None) or DEFAULT_RULES
+        limits = getattr(core, "limits", None) or {}
+        spin = bool(cfg["spin"]) and not limits.get("no_tspin")
+        can_hold = bool(cfg["hold"]) and not limits.get("no_hold") and not core.hold_used
+        b = _pro_bits(core.board)
+        queue = list(core.queue)[:NEXT_COUNT]
+        hold = -1 if core.hold_index is None else core.hold_index
+        inc = core.incoming or 0
+        mv = None
+        if cfg.get("book") and not inc:
+            mv = _pro_book(b, core.piece_index, hold, queue, can_hold)
+        if mv is None and cfg.get("pc_budget") and not inc:
+            mv = _pro_pc(b, core.piece_index, hold, queue, can_hold, spin, cfg["pc_budget"])
+        if mv is None:
+            mv = _pro_beam(b, core.piece_index, hold, queue, can_hold, core.combo, core.b2b, inc, rules, spin,
+                           cfg["beam"], cfg["depth"])
+        return mv
 
     def choose_placement(self, core):
         """v5.8 호환: 홀드 없이 현재 블록의 (target_rot, target_x)"""

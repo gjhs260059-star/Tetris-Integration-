@@ -1645,7 +1645,7 @@
       try { recordScore(); finalizeGame("aborted"); saveSettings(); } catch (e) { /* ignore */ }
     });
 
-    // v5.10.2: 업데이트 후 처음이면 '새 버전 패치 노트' 팝업 1회
+    // v5.10.3: 업데이트 후 처음이면 '새 버전 패치 노트' 팝업 1회
     setTimeout(function () { try { pages.checkPatchNotes(); } catch (e) { /* ignore */ } }, 500);
 
     global.addEventListener("resize", queueLayout);
@@ -1668,7 +1668,7 @@
   }
 
   NT.UI = {
-    version: "5.10.2",
+    version: "5.10.3",
     themes: THEMES,
     applyTheme: function (name) { if (name !== undefined) setTheme(name); else applyTheme(); },
     get theme() { return th; },

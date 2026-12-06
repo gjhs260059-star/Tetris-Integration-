@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON PUYO 싱글/대전/AI 모듈 v5.10.2  (tetris.py 와 같은 폴더에 두세요)
+NEON PUYO 싱글/대전/AI 모듈 v5.10.3  (tetris.py 와 같은 폴더에 두세요)
 - 원작 클래식 6x12 보드 (+ 13번째 유령줄), 4색 고정, 3열 최상단(X) 차면 게임오버
 - 완전 원작 조작: 하드드롭/고스트 없음, 소프트드롭(+1점/칸), 벽차기·바닥차기·2연타 퀵턴, 치기리(분리 낙하)
 - 원작 점수 방식: 지운 뿌요 수 x 10 x max(1, 연쇄 보너스 + 연결 보너스 + 색 보너스) + 전삭제(+2,100점)
@@ -12,7 +12,7 @@ import random
 import collections
 import tkinter as tk
 
-VERSION = "5.10.2"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
+VERSION = "5.10.3"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
 
 # ==========================================================
 # 1. 상수 및 원작 점수표 (뿌요뿌요 통 / 클래식 기준)
@@ -1348,7 +1348,10 @@ class PuyoVersusView(PuyoView):
 #                       fire 연쇄 이상이거나 위험할 때만 발화
 #    챔피언 전용      : look = 다음 쌍까지 2수 탐색(look_top 후보), harass = 본선을 안 깎는 2연쇄+ 견제,
 #                       hmax/hpen/c2max = 높이 위험·감점 기준, waste = 작은 연쇄 낭비 감점,
-#                       inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화
+#                       inc_danger = 이만큼 방해뿌요가 오면 맞불, fill = 판이 이만큼 차면 발화,
+#                       pat = GTR/NEWGTR/SUBMARINE 패턴 북 가중치(pat_max 개 이하일 때), c2w = 3열 높이 감점,
+#                       inc_big = 무조건 맞불, ctr_min = 중간 방해엔 이 연쇄 이상(또는 전부 상쇄)일 때만 맞불,
+#                       h_loss = 견제(2~3연쇄)로 본선 잠재력을 이만큼까지 깎아도 됨
 #    측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 / 3.3 · 최대 연쇄 2.5 / 4 / 6 / 8 / 11~13
 # ==========================================================
 PUYO_AI_LEVELS = {
@@ -1357,7 +1360,8 @@ PUYO_AI_LEVELS = {
     "상급": {"step_ms": 600, "jitter": 120, "noise": 6.0, "miss": 0.02, "miss_top": 3, "style": 1, "fire": 5, "pot_w": 40},
     "마스터": {"step_ms": 380, "jitter": 50, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 8, "pot_w": 45},
     "챔피언": {"step_ms": 300, "jitter": 40, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 10, "pot_w": 70,
-              "look": 1, "look_top": 4, "harass": 1, "hmax": 13, "hpen": 10, "c2max": 9, "waste": 80, "inc_danger": 6, "fill": 58},
+              "look": 1, "look_top": 6, "harass": 1, "hmax": 13, "hpen": 10, "c2max": 10, "waste": 80, "inc_danger": 6, "fill": 60,
+              "pat": 2, "pat_max": 30, "inc_big": 30, "ctr_min": 4, "c2w": 2, "h_loss": 1},
 }
 
 
@@ -1404,14 +1408,15 @@ def _ai_group_size(board, x, y):
     return n
 
 
-def _ai_resolve(board):
+def _ai_resolve(board, seeds=None):
     """연쇄 전체를 제자리에서 진행 (PuyoCore 와 같은 삭제/방해뿌요/중력 규칙) → (연쇄 수, 점수)
     속도용: 1차원 판에서, 두 번째 단계부터는 떨어진 뿌요에서만 그룹을 찾음 (새 그룹은 반드시 떨어진 뿌요를 포함)"""
     w = PUYO_W
     n = PUYO_W * PUYO_TOTAL_H
     nb = _AI_NB
     flat = [c for row in board for c in row]
-    starts = range(DEAD_ROW * w, n)
+    # seeds: 안정된 판에 새로 놓은 칸들 → 첫 단계 그룹은 반드시 이 칸을 포함 (결과 동일, 속도용)
+    starts = seeds if seeds is not None else range(DEAD_ROW * w, n)
     chains = 0
     score = 0
     while True:
@@ -1490,12 +1495,75 @@ def _ai_potential(board):
                 added = 2
                 size = _ai_group_size(board, x, ty)
             if size >= 4:
-                n = _ai_resolve([row[:] for row in board])[0]
+                n = _ai_resolve([row[:] for row in board], (ty * PUYO_W + x,))[0]
                 if n > best:
                     best = n
             board[ty][x] = 0
             if added == 2:
                 board[ty - 1][x] = 0
+    return best
+
+
+# 챔피언 패턴 북 (puyoai mayah pattern.toml 의 GTR · NEWGTR · SUBMARINE 바닥 모양, 좌우 대칭 포함)
+#   대문자 = 같은 글자는 같은 색 · 다른 글자는 다른 색, '.' '&' = 상관없음. (점수×10, 위→아래 줄)
+_PAT_SRC = (
+    (105, ("A.....", "ABC...", "AABCC.", "BBC&&.")),
+    (105, ("A.....", "ABC...", "AABCCC", "BBC&&&")),
+    (75, ("A.C...", "ABC...", "AABC..", "BBC&..")),
+    (75, ("A.....", "ABC...", "AABC..", "BBCC..")),
+    (70, ("A.C...", "ABCC..", "AAB&..", "BBC&..")),
+    (83, ("A.....", "ABC...", "AABC..", "BB.CC.")),
+    (91, ("A.....", "ABC...", "AABCC.", "BB..C.")),
+    (91, ("A.....", "ABC...", "AABCC.", "BB.C..")),
+    (75, ("A.....", "ABC...", "AAB...", "BBCCC.")),
+    (100, ("A.BC..", "AAABCC", "BBBC&&")),
+    (100, (".ABC..", "AAABCC", "BBBC&&")),
+    (80, ("A.BC..", "AAABC.", "BBBCC.")),
+    (80, ("A..C..", "AB.BCC", "AABBC&")),
+    (80, ("A..C..", "ABCBC.", "AABBC.")),
+)
+_PATS = []
+for _sc, _rows in _PAT_SRC:
+    for _m in range(2):
+        _cells = []
+        _y0 = PUYO_TOTAL_H - len(_rows)
+        for _r, _line in enumerate(_rows):
+            for _x in range(PUYO_W):
+                _ch = ord(_line[_x]) - 65
+                if 0 <= _ch < 26:
+                    _cells.append((PUYO_W - 1 - _x if _m else _x, _y0 + _r, _ch))
+        _PATS.append((_sc, tuple(_cells)))
+
+
+def _ai_pattern(board):
+    """패턴 북 최고 일치도: 점수×10 × (맞춘 칸 / 패턴 칸), 맞는 패턴이 없으면 0"""
+    best = 0
+    for sc, cells in _PATS:
+        asg = [0, 0, 0]
+        used = [0] * 6
+        n = 0
+        ok = True
+        for x, y, v in cells:
+            c = board[y][x]
+            if c == 0:
+                continue
+            if c == OJAMA_COLOR:
+                ok = False
+                break
+            if asg[v] == 0:
+                if used[c]:
+                    ok = False
+                    break
+                asg[v] = c
+                used[c] = 1
+            elif asg[v] != c:
+                ok = False
+                break
+            n += 1
+        if ok:
+            val = sc * n / len(cells)
+            if val > best:
+                best = val
     return best
 
 
@@ -1525,7 +1593,7 @@ def _ai_pair_moves(board, pc, cc):
             # 판은 원래 안정 상태 → 새로 놓은 두 알이 4개 이상으로 이어질 때만 연쇄 계산 (결과 동일, 속도용)
             if ((y1 >= DEAD_ROW and _ai_group_size(b, x, y1) >= 4)
                     or (y2 >= DEAD_ROW and _ai_group_size(b, cx, y2) >= 4)):
-                chains, score = _ai_resolve(b)
+                chains, score = _ai_resolve(b, [yy * PUYO_W + xx for xx, yy in ((x, y1), (cx, y2)) if yy >= DEAD_ROW])
             else:
                 chains, score = 0, 0
             res.append((x, d, b, chains, score, pre))
@@ -1612,18 +1680,27 @@ class PuyoAI:
                   or pre >= (cfg.get("fill") or 99))
         pot = _ai_potential(board)
         fire_v = 0
+        extra = 0
+        if cfg.get("pat"):
+            # 챔피언: 작은 방해(inc_danger~inc_big)는 맞받아칠 만할 때만 (다 상쇄되거나 ctr_min 연쇄 이상), 큰 방해는 무조건 맞불
+            oj = chain_score // div
+            danger = (incoming >= cfg["inc_big"] or max_h >= hmax or col2_h >= cfg["c2max"] or pre >= cfg["fill"]
+                      or (incoming >= cfg["inc_danger"] and (oj >= incoming or chains >= cfg["ctr_min"])))
+            if pre <= cfg["pat_max"]:
+                extra += cfg["pat"] * _ai_pattern(board)
         if chains > 0:
             if chains >= cfg["fire"] or danger:
                 fire_v = chains * 80.0 + chain_score * 0.04
-            elif pot0 >= 0 and chains >= 2 and pot >= pot0:
+            elif pot0 >= 0 and chains >= 2 and pot >= pot0 - (cfg.get("h_loss") or 0):
                 fire_v = chains * 40.0 + chain_score * 0.03
             else:
                 fire_v = -(cfg.get("waste") or 30.0) * chains
             fire_v += min(incoming, chain_score // div) * 20.0
-        return fire_v, (pot * cfg["pot_w"] + adj_same * 6.0 - bump * 3.0 - col2_h * 10.0
+        c2w = 10.0 if cfg.get("c2w") is None else cfg["c2w"]
+        return fire_v, (pot * cfg["pot_w"] + adj_same * 6.0 - bump * 3.0 - col2_h * c2w
                         - max(0, max_h - (cfg.get("hpen") or hmax)) * 25.0
                         - max(0, col2_h - (cfg.get("c2max") or 99) + 2) * 60.0
-                        - ojama * 4.0 - death_pen)
+                        - ojama * 4.0 - death_pen + extra)
 
     def _eval_build(self, board, chain_score, chains, incoming, div):
         f, r = self._eval_parts(board, chain_score, chains, incoming, div, -1, 0)

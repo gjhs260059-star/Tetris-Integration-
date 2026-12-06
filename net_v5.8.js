@@ -1,7 +1,7 @@
-/* NEON TETRIS v5.10.2-mobile — net_v5.8.js
+/* NEON TETRIS v5.10.3-mobile — net_v5.8.js
  *
  * Online P2P multiplayer over MQTT 3.1.1 over WebSocket, 100% wire-compatible
- * with PC tetris_net.py (OnlineNet v5.10.2, topic root "neontetris_online_v2"):
+ * with PC tetris_net.py (OnlineNet v5.10.3, topic root "neontetris_online_v2"):
  *   {root}/{code}/ctrl          room control (JOIN/JOIN_OK/JOIN_FAIL/STATE/SYNC/
  *                               READY/ROLE_REQ/ROLE_FAIL/KIND/RULES/START/DEAD/
  *                               HOST_TRANSFER/OFFLINE/RECONNECTED/LEAVE/CHAT/BG_REQ)
@@ -25,7 +25,7 @@
   var MQTT_WS_PATH = "/mqtt";
   var MQTT_KEEPALIVE = 30;
   var MQTT_ROOT = "neontetris_online_v2";
-  var VERSION = "5.10.2";
+  var VERSION = "5.10.3";
   var MAX_PLAYERS = 40;            // PC tetris_net.py MAX_PLAYERS 와 동일 (관전자 제외)
   var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   var BOARD_KEYS = ["b", "pi", "r", "x", "y", "sc", "ln", "inc", "k"];
