@@ -48,12 +48,12 @@
   };
 
   // PuyoAI 난이도 (PC puyo.py PUYO_AI_LEVELS 와 동일).
-  // 측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 / 3.3 · 최대 연쇄 2.5 / 4 / 6 / 8 / 11~13
+  // 목표 속도(초당 쌍): 초급 0.54 / 중급 0.71 / 상급 1.05 / 마스터 1.61 / 챔피언 3.33 (챔피언 기존 유지)
   var AI_LEVELS = {
-    "초급": { step_ms: 1650, jitter: 450, noise: 30.0, miss: 0.12, miss_top: 4, style: 0, fire: 1, pot_w: 0 },
-    "중급": { step_ms: 1000, jitter: 250, noise: 20.0, miss: 0.08, miss_top: 3, style: 1, fire: 2, pot_w: 15 },
-    "상급": { step_ms: 600, jitter: 120, noise: 6.0, miss: 0.02, miss_top: 3, style: 1, fire: 5, pot_w: 40 },
-    "마스터": { step_ms: 380, jitter: 50, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 8, pot_w: 45 },
+    "초급": { step_ms: 1850, jitter: 500, noise: 45.0, miss: 0.20, miss_top: 4, style: 0, fire: 1, pot_w: 0 },
+    "중급": { step_ms: 1400, jitter: 320, noise: 30.0, miss: 0.15, miss_top: 3, style: 1, fire: 2, pot_w: 8 },
+    "상급": { step_ms: 950, jitter: 180, noise: 14.0, miss: 0.07, miss_top: 3, style: 1, fire: 3, pot_w: 22 },
+    "마스터": { step_ms: 620, jitter: 80, noise: 4.0, miss: 0.02, miss_top: 3, style: 1, fire: 6, pot_w: 38 },
     "챔피언": { step_ms: 300, jitter: 40, noise: 0.0, miss: 0.0, miss_top: 0, style: 1, fire: 10, pot_w: 70,
                look: 1, look_top: 6, harass: 1, hmax: 13, hpen: 10, c2max: 10, waste: 80, inc_danger: 6, fill: 60,
                pat: 2, pat_max: 30, inc_big: 30, ctr_min: 4, c2w: 2, h_loss: 1 }
@@ -989,7 +989,7 @@
   };
 
   NT.Puyo = {
-    VERSION: "5.10.3",
+    VERSION: "5.11.0",
     W: PUYO_W, VISIBLE_H: PUYO_VISIBLE_H, TOTAL_H: PUYO_TOTAL_H,
     SPAWN_X: SPAWN_X, DEAD_ROW: DEAD_ROW, NUM_COLORS: NUM_COLORS, OJAMA_COLOR: OJAMA_COLOR,
     DIR_OFFSETS: DIR_OFFSETS, ALL_CLEAR_BONUS: ALL_CLEAR_BONUS,

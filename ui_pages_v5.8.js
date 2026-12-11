@@ -39,13 +39,13 @@
       tab = tab || "classic";
       var body = openView("stats", "기록 및 통계");
       var tabs = mk("div", "tabs", null, body);
-      [["classic", "일반 모드"], ["sprint", "스프린트"], ["multi", "멀티"],
-       ["records", "기록"], ["recent", "최근 플레이"]].forEach(function (p) {
+      [["classic", "일반"], ["sprint", "스프린트"], ["cheese", "치즈18L"],
+       ["ultra", "울트라"], ["multi", "멀티"], ["records", "기록"], ["recent", "최근"]].forEach(function (p) {
         var b = btn(tabs, p[1], function () { openStats(p[0]); }, "tab");
         if (p[0] === tab) b.classList.add("on");
       });
       var inner = mk("div", "vinner", null, body);
-      if (tab === "classic" || tab === "sprint" || tab === "multi") fillModeStats(inner, tab);
+      if (tab === "classic" || tab === "sprint" || tab === "cheese" || tab === "ultra" || tab === "multi") fillModeStats(inner, tab);
       else if (tab === "records") fillRecords(inner);
       else fillRecent(inner);
     }
@@ -75,6 +75,12 @@
         rows.push(["완주 / 실패 / 중단", t.finished + " / " + t.fails + " / " + t.aborted],
                   ["최고 기록", t.best_time_ms ? NT.fmtTime(t.best_time_ms) : "--"],
                   ["기록 갱신 횟수", t.records_broken]);
+      } else if (mode === "cheese") {
+        rows.push(["완주 / 실패 / 중단", t.finished + " / " + t.fails + " / " + t.aborted],
+                  ["최고 완주 시간", t.best_time_ms ? NT.fmtTime(t.best_time_ms) : "--"]);
+      } else if (mode === "ultra") {
+        rows.push(["완주 / 실패 / 중단", t.finished + " / " + t.fails + " / " + t.aborted],
+                  ["최고 점수", num(t.best_score)]);
       } else if (mode === "multi") {
         rows.push(["승리 / 탈락 / 중단", t.wins + " / " + t.fails + " / " + t.aborted],
                   ["누적 공격 (줄)", num(t.attack)]);
@@ -112,7 +118,7 @@
       if (!hist.length) { plain(inner, "아직 플레이 기록이 없어요."); return; }
       var names = { cleared: "완주", gameover: "게임오버", aborted: "중단", win: "승리" };
       kvRows(inner, hist.map(function (h) {
-        var mode = h.mode === "sprint" ? "스프린트" : h.mode === "multi" ? "멀티" : "일반";
+        var mode = h.mode === "sprint" ? "스프린트" : h.mode === "cheese" ? "치즈 18L" : h.mode === "ultra" ? "2분 울트라" : h.mode === "multi" ? "멀티" : "일반";
         var val = (h.mode === "sprint" && h.outcome === "cleared") ? NT.fmtTime(h.time_ms)
           : num(h.score) + "점 · " + (h.lines || 0) + "줄";
         return [String(h.date === undefined ? "" : h.date).slice(0, 16) + "  " + mode + "  " + (names[h.outcome] || ""), val];
@@ -130,14 +136,16 @@
     function openResults(s) {
       var sprintMode = s.mode === "sprint", title;
       if (s.mode === "multi") title = s.outcome === "win" ? "VICTORY!" : "ELIMINATED";
-      else if (s.outcome === "cleared") title = "SPRINT CLEAR!";
-      else if (s.outcome === "gameover") title = sprintMode ? "SPRINT FAILED" : "GAME OVER";
+      else if (s.outcome === "cleared") title = s.mode === "cheese" ? "CHEESE CLEAR!" : s.mode === "ultra" ? "ULTRA FINISH!" : "SPRINT CLEAR!";
+      else if (s.outcome === "gameover") title = sprintMode ? "SPRINT FAILED" : s.mode === "cheese" ? "CHEESE FAILED" : s.mode === "ultra" ? "ULTRA OVER" : "GAME OVER";
       else title = "PLAY RESULT";
       var body = openView("results", title, "← 게임", function () { if (c.getRunner()) c.gotoGame(); else c.goMenu(); });
 
       if (s.record) mk("div", "big gold", s.record === "broken" ? "🎉 NEW RECORD!" : "🎉 첫 완주 기록!", body);
-      if (sprintMode && s.outcome === "cleared") mk("div", "huge cyan", NT.fmtTime(s.time_ms), body);
+      if ((sprintMode || s.mode === "cheese") && s.outcome === "cleared") mk("div", "huge cyan", NT.fmtTime(s.time_ms), body);
       else if (sprintMode) mk("div", "huge pink", Math.min(s.lines, SPRINT_LINES) + " / " + SPRINT_LINES + " 줄", body);
+      else if (s.mode === "cheese") mk("div", "huge pink", "🧀 " + (s.cheese_cleared || 0) + " / " + (NT.CHEESE_LINES || 18) + " 줄", body);
+      else if (s.mode === "ultra") mk("div", "huge cyan", "⏱ " + num(s.score) + " 점", body);
       else if (s.mode === "multi") {
         var total = (s.ranking || []).length;
         mk("div", "huge " + (s.outcome === "win" ? "cyan" : "pink"), s.rank ? s.rank + "위 / " + total + "명" : "결과 집계 중", body);
@@ -170,7 +178,7 @@
         kvRows(inner, sprint.best.slice(0, 5).map(function (e, i) {
           return [(i + 1) + "위   " + String(e.date || "").slice(0, 16), NT.fmtTime(e.time_ms)];
         }));
-      } else if (!sprintMode && scores.scores.length) {
+      } else if (s.mode === "classic" && scores.scores.length) {
         section(inner, "TOP 5");
         kvRows(inner, scores.scores.map(function (e, i) { return [(i + 1) + "위   " + e.date, num(e.score) + "점"]; }));
       }
@@ -425,6 +433,22 @@
           if (commit) saveSettings();
         });
       });
+      var dasRow = mk("div", "presets", null, body);
+      [
+        ["🐢 부드럽게 (170/45)", { das: 170, arr: 45, soft_delay: 85, soft_arr: 45 }],
+        ["⚖️ 표준 (140/35)", { das: 140, arr: 35, soft_delay: 75, soft_arr: 38 }],
+        ["⚡ 프로 (100/18)", { das: 100, arr: 18, soft_delay: 60, soft_arr: 25 }]
+      ].forEach(function (item) {
+        var curS = settings.sensitivity || NT.DEFAULT_SENS;
+        var active = curS.das === item[1].das && curS.arr === item[1].arr;
+        btn(dasRow, item[0], function () {
+          settings.sensitivity = Object.assign({}, settings.sensitivity, item[1]);
+          var runner = c.getRunner();
+          if (runner) runner.setSens(settings.sensitivity);
+          saveSettings();
+          buildSettings();
+        }, "small" + (active ? " pink" : ""));
+      });
       if (NT.Calib) button("내게 맞는 감도 찾기 (테스트)", "🎯 감도 찾기", function () { NT.Calib.open(); });
       button("감도 기본값으로", "초기화", function () {
         settings.sensitivity = Object.assign({}, NT.DEFAULT_SENS);
@@ -446,6 +470,18 @@
       toggle("👇 스와이프 즉시 낙하", function () { return settings.swipeHardDrop; }, function (v) { settings.swipeHardDrop = v; saveSettings(); });
       toggle("🛡 하드드롭 중복 터치 방지 (140ms)", function () { return settings.hardDropGuard; }, function (v) { settings.hardDropGuard = v; saveSettings(); });
       toggle("✋ 왼손잡이 화면 배치 (좌우 반전)", function () { return settings.leftHanded; }, function (v) { settings.leftHanded = v; applyLayoutPrefs(); saveSettings(); });
+      var scWrap = row("🎛 조작 버튼 크기");
+      var scBtns = mk("div", "presets", null, scWrap);
+      [[0.85, "작게 85%"], [1.0, "보통 100%"], [1.15, "크게 115%"]].forEach(function (pair) {
+        var active = Math.abs((settings.btnScale || 1.0) - pair[0]) < 0.02;
+        btn(scBtns, pair[1], function () {
+          settings.btnScale = pair[0];
+          applyLayoutPrefs();
+          if (c.layout) c.layout();
+          saveSettings();
+          buildSettings();
+        }, "small" + (active ? " pink" : ""));
+      });
       toggle("📳 진동 피드백 (햅틱)", function () { return settings.haptic; }, function (v) { settings.haptic = v; if (v) haptic("clear"); saveSettings(); });
       toggle("☀ 화면 꺼짐 방지 (Wake Lock)", function () { return settings.wakeLock; }, function (v) { settings.wakeLock = v; if (!v) WakeLock.release(); saveSettings(); });
       note("보드: 좌우 드래그 = 이동 · 아래로 스와이프 = 즉시 낙하 · 탭 = 시계 회전");
@@ -699,9 +735,185 @@
       return true;
     }
 
+    var patchModal = null;
+    function closePatchModal() {
+      if (!patchModal) return;
+      try { patchModal.remove(); } catch (e) { /* ignore */ }
+      patchModal = null;
+      doc.removeEventListener("keydown", patchModalKey, true);
+    }
+    function patchModalKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePatchModal(); }
+    }
+    var guideModal = null;
+    function closeGuideModal() {
+      if (!guideModal) return;
+      try { guideModal.remove(); } catch (e) { /* ignore */ }
+      guideModal = null;
+      doc.removeEventListener("keydown", guideModalKey, true);
+    }
+    function guideModalKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeGuideModal(); }
+    }
+    function openGuideModal() {
+      if (guideModal) { closeGuideModal(); return; }
+      closePatchModal();
+      var r = c.getRunner && c.getRunner();
+      if (c.getScreen() === "game" && r && r.mode !== "multi" && !r.paused && !r.game_over && !r.counting) {
+        try { r.pause(c.now ? c.now() : (global.performance ? global.performance.now() : Date.now())); } catch (e) { /* ignore */ }
+      }
+      var ov = mk("div", "page dim show gdModal", null, doc.body);
+      ov.id = "pgGuideModal";
+      var card = mk("div", "card gdCard", null, ov);
+      var hdr = mk("div", "gdHdr", null, card);
+      mk("h2", "", "📖 게임 가이드", hdr);
+      btn(hdr, "✕ 닫기", closeGuideModal, "pink");
+
+      var tabs = [
+        { id: "controls", label: "🎮 조작법", secs: [
+          { t: "모바일 터치 조작", items: [
+            "보드 좌우 드래그 = 이동 · 아래로 스와이프 = 즉시 낙하 · 보드 탭 = 시계 회전",
+            "하단 ◀ / 회전 / ▶ 버튼과 우측 HOLD · ▼ · ↺ · Ⅱ 버튼 지원",
+            "설정에서 원터치 DAS/ARR 프리셋, 버튼 크기, 왼손잡이 배치, 진동 조절 가능"
+          ]},
+          { t: "PC 기본 조작키", items: [
+            "A/D 이동 · S 소프트드롭 · Space 즉시낙하 · W/Q 회전 · C/Shift 홀드",
+            "P 일시정지 · F1 패치노트 · F2 게임 가이드 · F11 전체화면"
+          ]}
+        ]},
+        { id: "rules", label: "🧱 규칙·점수", secs: [
+          { t: "테트리스 핵심 규칙", items: [
+            "7-Bag: 7종 블록이 한 세트씩 무작위 등장",
+            "SRS 회전 & T-스핀: T 블록을 틈새에 끼워 회전하면 높은 점수와 강력한 공격",
+            "Back-to-Back (B2B): 4줄 테트리스 또는 T-스핀 연속 성공 시 보너스",
+            "퍼펙트 클리어(PC): 보드를 완전히 비우면 큰 보너스 공격"
+          ]},
+          { t: "뿌요뿌요 규칙", items: [
+            "같은 색 뿌요 4개 이상 연결 시 제거 · 연쇄가 길수록 방해뿌요 급증",
+            "3열(X) 상단이 막히면 패배 · 내 연쇄로 상대 방해뿌요 상쇄 가능"
+          ]}
+        ]},
+        { id: "attack", label: "⚔️ 공격·환산", secs: [
+          { t: "테트리스 기본 공격표", items: [
+            "싱글 0줄 · 더블 1줄 · 트리플 2줄 · 테트리스(4줄) 4줄",
+            "T-스핀: 줄 수 × 2배 (싱글 2 / 더블 4 / 트리플 6줄) · B2B +1줄 · PC +10줄"
+          ]},
+          { t: "테트리스 ↔ 뿌요 환산", items: [
+            "테트리스 1줄 = 뿌요 방해뿌요 6개 (1줄), 소수점 공격은 다음 공격으로 캐리"
+          ]}
+        ]},
+        { id: "spectate", label: "👀 관전·이모지", secs: [
+          { t: "TETR.IO 스타일 관전", items: [
+            "다인전 그리드 ↔ 포커스 + 미니 스트립 전환, AUTO-CAM 자동 추적 지원",
+            "플레이어 카드 탭으로 집중 관전, 하단 이모지 버튼(🔥 👏 😱 😂 💀) 전송",
+            "하단 💬 채팅 바에서 띄어쓰기 포함 최대 100자 실시간 채팅 가능"
+          ]}
+        ]}
+      ];
+      var cur = "controls";
+      var tbar = mk("div", "gdTabs", null, card);
+      var body = mk("div", "gdBody", null, card);
+      var btnMap = {};
+      function render() {
+        body.textContent = "";
+        tabs.forEach(function (tb) {
+          if (btnMap[tb.id]) btnMap[tb.id].classList.toggle("on", tb.id === cur);
+          if (tb.id !== cur) return;
+          tb.secs.forEach(function (s) {
+            var secEl = mk("div", "gdSec", null, body);
+            mk("h3", "", s.t, secEl);
+            var ul = mk("ul", "", null, secEl);
+            s.items.forEach(function (it) { mk("li", "", it, ul); });
+          });
+        });
+      }
+      tabs.forEach(function (tb) {
+        var b = mk("button", "gdTab", tb.label, tbar);
+        b.type = "button";
+        b.addEventListener("click", function () { cur = tb.id; render(); });
+        btnMap[tb.id] = b;
+      });
+      render();
+      ov.addEventListener("click", function (e) { if (e.target === ov) closeGuideModal(); });
+      doc.addEventListener("keydown", guideModalKey, true);
+      guideModal = ov;
+    }
+
+    function openPatchModal() {
+      closeGuideModal();
+      closePatchModal();
+      var notes = patchNotes();
+      var ov = mk("div", "page dim show pnPop pnModal", null, doc.body);
+      ov.id = "pgPatchModal";
+      var card = mk("div", "card pnModalCard", null, ov);
+      var hdr = mk("div", "pnModalHdr", null, card);
+      mk("h2", "pnPopTitle", "📜 패치 노트 v" + NT.VERSION, hdr);
+      var hdrBtns = mk("div", "pnModalHdr", null, hdr);
+      var copyBtn = btn(hdrBtns, "📋 복사", function () {
+        if (!notes.length) return;
+        var n0 = notes[0];
+        var txt = "NEON TETRIS v" + n0.version + (n0.date ? " (" + n0.date + ")" : "") + "\n" + (n0.title || "") + "\n" +
+          (n0.sections || []).map(function (s) {
+            return "[" + s.name + "]\n" + (s.items || []).map(function (it) { return "- " + it; }).join("\n");
+          }).join("\n");
+        var nav = global.navigator;
+        if (nav && nav.clipboard && nav.clipboard.writeText) {
+          nav.clipboard.writeText(txt).then(function () { copyBtn.textContent = "✅ 복사됨"; }, function () {});
+        }
+      }, "small");
+      btn(hdrBtns, "✕", closePatchModal, "small pink");
+
+      var curCat = "전체";
+      var fbar = mk("div", "pnFilters", null, card);
+      var list = mk("div", "pnModalList", null, card);
+      var fbtns = {};
+
+      function renderModalList() {
+        list.innerHTML = "";
+        if (!notes.length) { plain(list, "패치 노트 데이터를 불러오지 못했어요."); return; }
+        var shown = 0;
+        notes.forEach(function (n, i) {
+          var secs = (n.sections || []).filter(function (s) { return curCat === "전체" || s.name === curCat; });
+          if (!secs.length) return;
+          shown++;
+          var cardN = mk("div", "pnCard" + (i === 0 ? " latest" : ""), null, list);
+          var det = mk("details", "pnDet", null, cardN);
+          if (i === 0 || curCat !== "전체") det.setAttribute("open", "");
+          var sum = mk("summary", "pnHead", null, det);
+          mk("span", "pnVer", "v" + n.version, sum);
+          if (i === 0) mk("span", "pnBadge", "최신", sum);
+          if (n.date) mk("span", "pnDate", String(n.date), sum);
+          if (n.title) mk("div", "pnTitle", String(n.title), det);
+          fillPatchSections(det, { sections: secs }, 0);
+        });
+        if (!shown) plain(list, "해당 분류의 패치 노트가 없어요.");
+        lsSet(PATCH_SEEN_KEY, notes[0].version);
+      }
+
+      ["전체", "신규", "밸런스", "변경", "수정"].forEach(function (cat) {
+        var b = btn(fbar, cat, function () {
+          curCat = cat;
+          Object.keys(fbtns).forEach(function (k) { fbtns[k].classList.toggle("on", k === cat); });
+          renderModalList();
+        }, "small");
+        fbtns[cat] = b;
+      });
+      fbtns["전체"].classList.add("on");
+      renderModalList();
+
+      ov.addEventListener("click", function (e) { if (e.target === ov) closePatchModal(); });
+      doc.addEventListener("keydown", patchModalKey, true);
+      patchModal = ov;
+      return ov;
+    }
+
     return {
       openStats: openStats,
       openPatchNotes: openPatchNotes,
+      openGuideModal: openGuideModal,
+      closeGuideModal: closeGuideModal,
+      openPatchModal: openPatchModal,
+      closePatchModal: closePatchModal,
       checkPatchNotes: checkPatchNotes,
       closePatchPopup: closePatchPopup,
       showLastResults: showLastResults,

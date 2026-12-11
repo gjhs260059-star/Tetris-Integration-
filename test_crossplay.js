@@ -270,7 +270,7 @@ function mobileContext(versionOverride) {
   const ctx = {
     console, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Array, Object, Set, Map,
     Uint8Array, Int32Array, ArrayBuffer, String, Number, Boolean, RegExp, Error, Promise, TextEncoder, TextDecoder,
-    Buffer, WebSocket, crypto: globalThis.crypto, atob: (s) => Buffer.from(s, "base64").toString("binary")
+    Buffer, WebSocket: globalThis.WebSocket || require("ws"), crypto: globalThis.crypto, atob: (s) => Buffer.from(s, "base64").toString("binary")
   };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "core_v5.8.js"), "utf8"), ctx, { filename: "core_v5.8.js" });
@@ -374,7 +374,7 @@ async function scenario(label, mk) {
   const jv = await badVer.type("JOIN_FAIL");
   assert.strictEqual(jv.code, "VERSION", "MAJOR.MINOR mismatch must be rejected");
   await badVer.leave();
-  const patch = await mk("B", "Patch_" + label, "5.10.9");
+  const patch = await mk("B", "Patch_" + label, "5.11.9");
   await patch.join(code, false, "pw1");
   await patch.type("CONNECTED");
   await patch.leave();
@@ -560,7 +560,7 @@ async function scenario(label, mk) {
   let pyVer = hello.hello;
   async function pc(nick, ver) {
     // python side has one module-wide VERSION; set it before the JOIN is sent
-    const want = ver || "5.10.1";
+    const want = ver || "5.11.0";
     if (want !== pyVer) { await py.rpc({ op: "set_version", value: want }); pyVer = want; }
     return new PcPeer(py, nick).init();
   }
@@ -574,7 +574,7 @@ async function scenario(label, mk) {
   for (const [label, mk] of runs) {
     try {
       // python VERSION is global: negative joiners on the PC side are created right before their JOIN
-      restoreVer = async () => { if (pyVer !== "5.10.1") { await py.rpc({ op: "set_version", value: "5.10.1" }); pyVer = "5.10.1"; } };
+      restoreVer = async () => { if (pyVer !== "5.11.0") { await py.rpc({ op: "set_version", value: "5.11.0" }); pyVer = "5.11.0"; } };
       const r = await scenario(label, mk);
       console.log(`ok   - ${label} (${r.ms} ms)`);
       r.steps.forEach((s) => console.log("       · " + s));

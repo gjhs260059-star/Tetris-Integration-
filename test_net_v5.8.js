@@ -138,10 +138,10 @@ test("N1: hashPw matches Node/Python SHA-256('nt_pw:' + p)[:24] + verOk", async 
     const expected = trimmed ? crypto.createHash("sha256").update("nt_pw:" + trimmed, "utf8").digest("hex").slice(0, 24) : "";
     assert.strictEqual(U.hashPw(pw), expected, "Mismatch for: " + pw);
   }
-  assert.strictEqual(U.verOk("5.10.1"), true);
-  assert.strictEqual(U.verOk("5.10.9"), true);
-  assert.strictEqual(U.verOk("5.10.1-mobile"), true);
-  assert.strictEqual(U.verOk("5.9.0"), false);
+  assert.strictEqual(U.verOk("5.11.0"), true);
+  assert.strictEqual(U.verOk("5.11.9"), true);
+  assert.strictEqual(U.verOk("5.11.0-mobile"), true);
+  assert.strictEqual(U.verOk("5.10.3"), false);
   assert.strictEqual(U.verOk("5.4-mobile"), false);
 });
 
@@ -173,11 +173,15 @@ test("N3: Full P2P match (join, ready, start, 120-line attack, Puyo board, unsub
   guest.toggleReady();
   await wait(20);
   assert.strictEqual(host.checkAllReady(), true);
+  drain(host); drain(guest);
 
   assert.strictEqual(host.startGame(NT.DEFAULT_RULES, {}).ok, true);
   await wait(25);
   assert.strictEqual(guest.inGame, true);
-  drain(host); drain(guest);
+  const hStarts = drain(host).filter((e) => e.type === "START");
+  const gStarts = drain(guest).filter((e) => e.type === "START");
+  assert.strictEqual(hStarts.length, 1, "Host must emit START exactly once (no MQTT self-echo)");
+  assert.strictEqual(gStarts.length, 1);
 
   // Direct attack with 120 lines (Puyo chain)
   host.sendAttack("RANDOM", 120);

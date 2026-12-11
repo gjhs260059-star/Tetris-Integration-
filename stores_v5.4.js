@@ -128,7 +128,7 @@
   // ==========================================================
   // StatsStore
   // ==========================================================
-  var STAT_MODES = ["classic", "sprint", "multi"];
+  var STAT_MODES = ["classic", "sprint", "cheese", "ultra", "multi"];
   var SUM_KEYS = ["soft_drops", "hard_drops", "drop_dist", "pcs", "actions", "attack",
                   "singles", "doubles", "triples", "tetrises",
                   "tspin", "tspin_mini", "tspin_zero", "tspin_single", "tspin_double", "tspin_triple"];
@@ -295,7 +295,7 @@
   /** achievement metrics from the saved totals (classic + sprint + multi) */
   function metricsFromStats(store) {
     var c = store.totals("classic"), s = store.totals("sprint"), m = store.totals("multi");
-    var allm = [c, s, m];
+    var allm = [c, s, store.totals("cheese"), store.totals("ultra"), m];
     function tot(k) { return allm.reduce(function (a, x) { return a + x[k]; }, 0); }
     function mx(k) { return Math.max.apply(null, allm.map(function (x) { return x[k]; })); }
     return {

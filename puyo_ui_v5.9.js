@@ -127,7 +127,17 @@
       global.addEventListener("orientationchange", function () { if (isOpen) setTimeout(layout, 60); });
       global.addEventListener("keydown", onKeyDown, true);
       global.addEventListener("keyup", onKeyUp, true);
-      global.addEventListener("blur", function () { if (isOpen) stopAllRepeats(); });
+      global.addEventListener("blur", function () {
+        if (!isOpen) return;
+        stopAllRepeats();
+        heldKeys = {};
+      });
+      doc.addEventListener("visibilitychange", function () {
+        if (!isOpen || !doc.hidden) return;
+        stopAllRepeats();
+        heldKeys = {};
+        if (!isVersus && phase === "play") togglePause();
+      });
     }
 
     // ---------------- Timers & Countdown ----------------
@@ -366,6 +376,8 @@
 
     function onKeyDown(e) {
       if (!isOpen) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^F\d+$/.test(e.key || "")) return;
       var ae = doc.activeElement;
       if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
       var key = keysym(e);
@@ -581,7 +593,9 @@
       var vh = root.clientHeight || global.innerHeight || 640;
       var sideW = Math.max(118, Math.min(165, Math.floor(vw * 0.36)));
       var availW = Math.max(140, vw - sideW - 24);
-      var availH = Math.max(220, vh - 118);
+      var bs = (UI.settings && UI.settings.btnScale) || 1.0;
+      var ctlH = Math.round(Math.max(54, Math.min(132, vh * 0.11 * bs)));
+      var availH = Math.max(200, vh - ctlH - 34);
       cell = Math.max(18, Math.min(48, Math.floor(availW / P.W), Math.floor(availH / P.VISIBLE_H)));
       sizeCanvas(el.puyoBoard, P.W * cell, P.VISIBLE_H * cell);
 
@@ -899,6 +913,13 @@
       opts = opts || {};
       vsHooks = opts;
       openCommon(true, opts.seed, opts.rules);
+      var sg = Math.max(0, Math.min(6, Math.trunc(Number(opts.startGarbage) || 0)));
+      if (sg > 0 && core) {
+        core.addIncoming(Math.min(18, sg * 3));
+        core.dropIncoming();
+        updateHud();
+        draw();
+      }
       if (opts.targetLabel) setTargetLabel(opts.targetLabel);
     }
 
@@ -916,7 +937,11 @@
     }
 
     function setTargetLabel(text) {
-      if (el.puyoTarget) el.puyoTarget.innerHTML = "🎯 " + (text || "무작위") + "<small>공격 대상</small>";
+      if (!el.puyoTarget) return;
+      el.puyoTarget.textContent = "🎯 " + (text || "무작위");
+      var sm = doc.createElement("small");
+      sm.textContent = "공격 대상";
+      el.puyoTarget.appendChild(sm);
     }
 
     function refreshOpponent(snap, nick, dead, bgImg) {
@@ -942,6 +967,7 @@
       phase = "idle";
       cancelCountdown();
       stopAllRepeats();
+      heldKeys = {};
       if (rafId !== null) { global.cancelAnimationFrame(rafId); rafId = null; }
       if (root) root.classList.remove("show");
       doc.body.classList.remove("puyo-open");

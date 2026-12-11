@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON PUYO 싱글/대전/AI 모듈 v5.10.3  (tetris.py 와 같은 폴더에 두세요)
+NEON PUYO 싱글/대전/AI 모듈 v5.11.0  (tetris.py 와 같은 폴더에 두세요)
 - 원작 클래식 6x12 보드 (+ 13번째 유령줄), 4색 고정, 3열 최상단(X) 차면 게임오버
 - 완전 원작 조작: 하드드롭/고스트 없음, 소프트드롭(+1점/칸), 벽차기·바닥차기·2연타 퀵턴, 치기리(분리 낙하)
 - 원작 점수 방식: 지운 뿌요 수 x 10 x max(1, 연쇄 보너스 + 연결 보너스 + 색 보너스) + 전삭제(+2,100점)
@@ -12,7 +12,7 @@ import random
 import collections
 import tkinter as tk
 
-VERSION = "5.10.3"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
+VERSION = "5.11.0"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
 
 # ==========================================================
 # 1. 상수 및 원작 점수표 (뿌요뿌요 통 / 클래식 기준)
@@ -1352,13 +1352,13 @@ class PuyoVersusView(PuyoView):
 #                       pat = GTR/NEWGTR/SUBMARINE 패턴 북 가중치(pat_max 개 이하일 때), c2w = 3열 높이 감점,
 #                       inc_big = 무조건 맞불, ctr_min = 중간 방해엔 이 연쇄 이상(또는 전부 상쇄)일 때만 맞불,
 #                       h_loss = 견제(2~3연쇄)로 본선 잠재력을 이만큼까지 깎아도 됨
-#    측정(헤드리스): 초당 쌍 0.6 / 1.0 / 1.65 / 2.6 / 3.3 · 최대 연쇄 2.5 / 4 / 6 / 8 / 11~13
+#    목표 속도(초당 쌍): 초급 0.54 / 중급 0.71 / 상급 1.05 / 마스터 1.61 / 챔피언 3.33 (챔피언 기존 유지)
 # ==========================================================
 PUYO_AI_LEVELS = {
-    "초급": {"step_ms": 1650, "jitter": 450, "noise": 30.0, "miss": 0.12, "miss_top": 4, "style": 0, "fire": 1, "pot_w": 0},
-    "중급": {"step_ms": 1000, "jitter": 250, "noise": 20.0, "miss": 0.08, "miss_top": 3, "style": 1, "fire": 2, "pot_w": 15},
-    "상급": {"step_ms": 600, "jitter": 120, "noise": 6.0, "miss": 0.02, "miss_top": 3, "style": 1, "fire": 5, "pot_w": 40},
-    "마스터": {"step_ms": 380, "jitter": 50, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 8, "pot_w": 45},
+    "초급": {"step_ms": 1850, "jitter": 500, "noise": 45.0, "miss": 0.20, "miss_top": 4, "style": 0, "fire": 1, "pot_w": 0},
+    "중급": {"step_ms": 1400, "jitter": 320, "noise": 30.0, "miss": 0.15, "miss_top": 3, "style": 1, "fire": 2, "pot_w": 8},
+    "상급": {"step_ms": 950, "jitter": 180, "noise": 14.0, "miss": 0.07, "miss_top": 3, "style": 1, "fire": 3, "pot_w": 22},
+    "마스터": {"step_ms": 620, "jitter": 80, "noise": 4.0, "miss": 0.02, "miss_top": 3, "style": 1, "fire": 6, "pot_w": 38},
     "챔피언": {"step_ms": 300, "jitter": 40, "noise": 0.0, "miss": 0.0, "miss_top": 0, "style": 1, "fire": 10, "pot_w": 70,
               "look": 1, "look_top": 6, "harass": 1, "hmax": 13, "hpen": 10, "c2max": 10, "waste": 80, "inc_danger": 6, "fill": 60,
               "pat": 2, "pat_max": 30, "inc_big": 30, "ctr_min": 4, "c2w": 2, "h_loss": 1},

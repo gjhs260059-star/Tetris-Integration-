@@ -16,8 +16,8 @@
   "use strict";
 
   var NT = global.NT || (global.NT = {});
-  NT.VERSION = "5.10.3";
-  NT.CORE_VERSION = "5.10.3";
+  NT.VERSION = "5.11.0";
+  NT.CORE_VERSION = "5.11.0";
 
   // ==========================================================
   // Constants (tetris.py section 2)
@@ -28,7 +28,7 @@
   var DAS = 140, ARR = 35, SOFT_DELAY = 90, SOFT_ARR = 40;
   var CLEAR_FRAMES = 6, CLEAR_FRAME_MS = 55, CLEAR_TOTAL_MS = CLEAR_FRAMES * CLEAR_FRAME_MS;
   var NEXT_COUNT = 3;
-  var SPRINT_LINES = 40, SPRINT_SPEED = SPEED;
+  var SPRINT_LINES = 40, SPRINT_SPEED = SPEED, CHEESE_LINES = 18, CHEESE_INIT = 10, ULTRA_MS = 120000;
 
   // SRS shapes, order: I J L O S T Z
   var SHAPES = [
@@ -120,7 +120,7 @@
 
   var DEFAULT_RULES = { attack: [0, 1, 2, 4], tspin_mult: 2, b2b: 1,
                         combo_pct: 100, pc: 10, max_garbage: MAX_GARBAGE_PER_LOCK,
-                        puyo_div: 70, t2p: 6, p2t: 6, puyo_max_drop: 30 };
+                        puyo_div: 70, t2p: 6, p2t: 6, puyo_max_drop: 30, series_target: 1 };
   var RULE_PRESETS = {
     "기본": DEFAULT_RULES,
     "뉴비": { attack: [0, 1, 1, 2], tspin_mult: 1, b2b: 0, combo_pct: 50, pc: 5, max_garbage: 4,
@@ -128,11 +128,18 @@
     "하드코어": { attack: [1, 2, 4, 8], tspin_mult: 3, b2b: 2, combo_pct: 150, pc: 15, max_garbage: 12,
                   puyo_div: 50, t2p: 8, p2t: 4, puyo_max_drop: 42 },
     "콤보 중심": { attack: [0, 1, 2, 3], tspin_mult: 2, b2b: 1, combo_pct: 250, pc: 10, max_garbage: 8,
-                   puyo_div: 70, t2p: 6, p2t: 6, puyo_max_drop: 30 }
+                   puyo_div: 70, t2p: 6, p2t: 6, puyo_max_drop: 30 },
+    "T-스핀 특화": { attack: [0, 1, 2, 3], tspin_mult: 3, b2b: 2, combo_pct: 100, pc: 10, max_garbage: 10,
+                     puyo_div: 70, t2p: 6, p2t: 6, puyo_max_drop: 30 },
+    "클린 클래식": { attack: [0, 1, 2, 4], tspin_mult: 1, b2b: 0, combo_pct: 0, pc: 6, max_garbage: 6,
+                     puyo_div: 80, t2p: 5, p2t: 7, puyo_max_drop: 24 },
+    "원샷 PC": { attack: [0, 1, 2, 4], tspin_mult: 2, b2b: 1, combo_pct: 100, pc: 18, max_garbage: 15,
+                 puyo_div: 60, t2p: 7, p2t: 5, puyo_max_drop: 36 }
   };
   var RULE_LIMITS = { attack: [0, 20], tspin_mult: [0, 6], b2b: [0, 10],
                       combo_pct: [0, 500], pc: [0, 40], max_garbage: [1, 20],
-                      puyo_div: [10, 500], t2p: [1, 30], p2t: [1, 30], puyo_max_drop: [6, 60] };
+                      puyo_div: [10, 500], t2p: [1, 30], p2t: [1, 30], puyo_max_drop: [6, 60],
+                      series_target: [1, 5] };
   var LIMIT_KEYS = [["no_tspin", "T-스핀 금지"], ["no_hold", "홀드 금지"], ["no_ghost", "고스트 숨김"]];
 
   function isDict(d) { return d !== null && typeof d === "object" && !Array.isArray(d); }
@@ -145,6 +152,14 @@
         if (isDict(d)) {
           var lim = {}, any = false;
           LIMIT_KEYS.forEach(function (k) { if (d[k[0]]) { lim[k[0]] = true; any = true; } });
+          if (typeof d.atk_mult === "number" && isFinite(d.atk_mult)) {
+            var am = Math.round(Math.max(0.5, Math.min(1.5, d.atk_mult)) * 100) / 100;
+            if (Math.abs(am - 1.0) >= 0.01) { lim.atk_mult = am; any = true; }
+          }
+          if (typeof d.start_garbage === "number" && isFinite(d.start_garbage)) {
+            var sg = Math.max(0, Math.min(6, Math.trunc(d.start_garbage)));
+            if (sg > 0) { lim.start_garbage = sg; any = true; }
+          }
           // defineProperty: a nickname such as "__proto__" stays an own key (no prototype change)
           if (any) Object.defineProperty(out, Array.from(String(nick)).slice(0, 20).join(""),
                                          { value: lim, enumerable: true, writable: true, configurable: true });
@@ -177,7 +192,7 @@
     if (Array.isArray(att) && att.length === 4) {
       out.attack = att.map(function (a, i) { return num(a, RULE_LIMITS.attack, out.attack[i]); });
     }
-    ["tspin_mult", "b2b", "combo_pct", "pc", "max_garbage", "puyo_div", "t2p", "p2t", "puyo_max_drop"].forEach(function (k) {
+    ["tspin_mult", "b2b", "combo_pct", "pc", "max_garbage", "puyo_div", "t2p", "p2t", "puyo_max_drop", "series_target"].forEach(function (k) {
       out[k] = num(data[k], RULE_LIMITS[k], out[k]);
     });
     return out;
@@ -263,12 +278,12 @@
   // ==========================================================
   // GameCore
   // ==========================================================
-  function GameCore(seed, levelMode, sprintTarget, rules, limits) {
+  function GameCore(seed, levelMode, sprintTarget, rules, limits, mode) {
     // accept an options object too: new GameCore({seed, levelMode, ...})
     if (isDict(seed)) {
       var o = seed;
       seed = o.seed; levelMode = o.levelMode; sprintTarget = o.sprintTarget;
-      rules = o.rules; limits = o.limits;
+      rules = o.rules; limits = o.limits; mode = o.mode;
     }
     if (levelMode === undefined) levelMode = true;
     this.rules = sanitizeRules(rules);
@@ -278,8 +293,15 @@
     this.show_ghost = !this.limits.no_ghost;
     this.seed = (seed === null || seed === undefined) ? randomSeed() : (seed >>> 0);
     this.rng = new Rng(this.seed);
+    this.mode = mode || (sprintTarget ? "sprint" : "classic");
     this.level_mode = !!levelMode;
     this.sprint_target = sprintTarget || 0;
+    this.cheese_target = this.mode === "cheese" ? CHEESE_LINES : 0;
+    this.cheese_cleared = 0;
+    this.cheese_queue = this.mode === "cheese" ? (CHEESE_LINES - CHEESE_INIT) : 0;
+    this.cheese_rng_state = (((this.seed >>> 0) ^ 0x9E3779B9) >>> 0) || 1;
+    this.cheese_prev_hole = -1;
+    this.ultra_limit_ms = this.mode === "ultra" ? ULTRA_MS : 0;
 
     this.board = [];
     for (var i = 0; i < HEIGHT; i++) this.board.push(emptyRow());
@@ -310,11 +332,27 @@
     this.last_rotate = false;
     this.last_kick = -1;
 
+    if (this.cheese_target > 0) {
+      var crows = [];
+      for (var ci = 0; ci < CHEESE_INIT; ci++) crows.push(this._next_cheese_row());
+      this.board = this.board.slice(CHEESE_INIT).concat(crows);
+    }
     this.refill_queue();
     this.new_piece();
   }
 
   var GP = GameCore.prototype;
+
+  /** 치즈 레이스용 독립 32-bit LCG 구멍 생성 (PC tetris.py와 100% 동일) */
+  GP._next_cheese_row = function () {
+    this.cheese_rng_state = (Math.imul(this.cheese_rng_state, 1664525) + 1013904223) >>> 0;
+    var hole = (this.cheese_rng_state >>> 16) % WIDTH;
+    if (hole === this.cheese_prev_hole) hole = (hole + 1) % WIDTH;
+    this.cheese_prev_hole = hole;
+    var row = [];
+    for (var x = 0; x < WIDTH; x++) row.push(x === hole ? 0 : 8);
+    return row;
+  };
 
   GP.current_level = function () {
     if (!this.level_mode) return 1;
@@ -494,11 +532,26 @@
     if (info === null) return null;
     this.awaiting = null;
     var rows = {};
-    info.rows.forEach(function (i) { rows[i] = true; });
+    var gc = 0;
+    var selfBoard = this.board;
+    var isCheese = this.cheese_target > 0;
+    info.rows.forEach(function (i) {
+      rows[i] = true;
+      if (isCheese && selfBoard[i].indexOf(8) >= 0) gc += 1;
+    });
     var keep = this.board.filter(function (row, i) { return !rows[i]; });
     var nb = [];
     for (var k = 0; k < info.rows.length; k++) nb.push(emptyRow());
     this.board = nb.concat(keep);
+    if (isCheese && gc > 0) {
+      this.cheese_cleared += gc;
+      var refill = Math.min(gc, this.cheese_queue);
+      for (var rk = 0; rk < refill; rk++) {
+        if (this.board[0].some(Boolean)) this.game_over = true;
+        this.board = this.board.slice(1).concat([this._next_cheese_row()]);
+      }
+      this.cheese_queue -= refill;
+    }
     info.outcome = this._score(info);
     return info.outcome;
   };
@@ -622,7 +675,7 @@
     }
     st.attack += attack;
 
-    var done = !!this.sprint_target && this.lines >= this.sprint_target;
+    var done = (!!this.sprint_target && this.lines >= this.sprint_target) || (!!this.cheese_target && this.cheese_cleared >= this.cheese_target);
     if (done) {
       this.finished = true;
       this.active = false;
@@ -636,6 +689,25 @@
       rows: info.rows.slice(), finished: done, game_over: this.game_over,
       attack: attack, canceled: canceled, garbage: added
     };
+  };
+
+  /** 핸디캡 시작 방해줄을 하단에 결정론적으로 배치 (최대 6줄, PC tetris.py와 100% 동일) */
+  GP.apply_start_garbage = function (count) {
+    var n = Math.max(0, Math.min(6, Math.trunc(Number(count) || 0)));
+    if (n <= 0) return;
+    var st = (((this.seed >>> 0) ^ 0x517CC1B7) >>> 0) || 1;
+    var rows = [];
+    var prev = -1;
+    for (var i = 0; i < n; i++) {
+      st = (Math.imul(st, 1664525) + 1013904223) >>> 0;
+      var hole = (st >>> 16) % WIDTH;
+      if (hole === prev) hole = (hole + 1) % WIDTH;
+      prev = hole;
+      var row = [];
+      for (var x = 0; x < WIDTH; x++) row.push(x === hole ? 0 : 8);
+      rows.push(row);
+    }
+    this.board = this.board.slice(n).concat(rows);
   };
 
   /** multiplayer snapshot, 9-key object compatible with PC v5.8.0 BOARD_KEYS */
@@ -659,6 +731,34 @@
     return { amount: Math.floor(total / r.p2t), carry: total % r.p2t };
   }
 
+  /** 개인별 공격 배율(0.5x~1.5x) 적용 + 소수점 캐리 유지 (PC apply_handicap_attack 동일) */
+  function applyHandicapAttack(amount, atkMult, carry) {
+    var amt = Math.trunc(Number(amount) || 0);
+    var c = Number(carry) || 0;
+    if (amt <= 0) return { amount: 0, carry: c };
+    var m = Math.max(0.5, Math.min(1.5, Number(atkMult) || 1.0));
+    if (Math.abs(m - 1.0) < 0.005) return { amount: amt, carry: c };
+    var total = amt * m + c;
+    var out = Math.trunc(total);
+    return { amount: out, carry: total - out };
+  }
+
+  /** 대기실 표시용 제약·핸디캡 태그 문자열 (PC format_limit_tags 동일) */
+  function formatLimitTags(lim) {
+    if (!isDict(lim)) return "";
+    var parts = [];
+    for (var i = 0; i < LIMIT_KEYS.length; i++) {
+      if (lim[LIMIT_KEYS[i][0]]) parts.push(LIMIT_KEYS[i][1]);
+    }
+    var am = lim.atk_mult;
+    if (typeof am === "number" && isFinite(am) && Math.abs(am - 1.0) >= 0.01) {
+      parts.push("공격×" + Number(am.toFixed(2)));
+    }
+    var sg = Math.trunc(Number(lim.start_garbage) || 0);
+    if (sg > 0) parts.push("시작+" + sg + "줄");
+    return parts.join(", ");
+  }
+
   function parseBoard(ev) {
     if (!isDict(ev)) return null;
     var k = (ev.k === "p") ? "p" : "t";
@@ -677,6 +777,24 @@
       if (!(d.pi === -1 || (d.pi >= 11 && d.pi <= 44))) d.pi = -1;
       d.r = ((d.r % 4) + 4) % 4;
     }
+    if (Object.prototype.hasOwnProperty.call(ev, "h") && typeof ev.h === "number" && Number.isInteger(ev.h) && ev.h >= -1 && ev.h <= 6) {
+      d.h = ev.h;
+    }
+    if (Object.prototype.hasOwnProperty.call(ev, "nx") && Array.isArray(ev.nx)) {
+      d.nx = ev.nx.slice(0, 3).filter(function (v) { return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 6; });
+    }
+    [["pc", 99999], ["atk", 99999], ["cmb", 99], ["b2b", 99], ["el", 36000]].forEach(function (pair) {
+      var ek = pair[0], hi = pair[1];
+      if (Object.prototype.hasOwnProperty.call(ev, ek) && typeof ev[ek] === "number" && Number.isInteger(ev[ek])) {
+        d[ek] = Math.max(0, Math.min(hi, ev[ek]));
+      }
+    });
+    if (Object.prototype.hasOwnProperty.call(ev, "evt") && typeof ev.evt === "string") {
+      d.evt = ev.evt.slice(0, 16);
+    }
+    if (Object.prototype.hasOwnProperty.call(ev, "to") && typeof ev.to === "string") {
+      d.to = ev.to.slice(0, 40);
+    }
     return d;
   }
 
@@ -690,14 +808,13 @@
   //   spin             : T-스핀 (바닥에서 회전 넣기) 탐색
   //   챔피언 전용      : style 2 = 아래 "챔피언 (style 2)" 탐색형 AI — beam × depth 빔 탐색,
   //                      book = 오프너 북, pc_budget = 퍼펙트 클리어 탐색 노드 수
-  // 측정(헤드리스, 기본 규칙): PPS 0.67 / 1.1 / 2.0 / 3.2 / 4.2 · 솔로 APM 3 / 14 / 42 / 67 / 160
-  //                            (챔피언 1:1 APM ≈ 145, TSD ≈ 11/분)
+  // 목표 PPS: 초급 0.59 / 중급 0.77 / 상급 1.18 / 마스터 1.92 / 챔피언 4.26 (챔피언 기존 유지: 1:1 APM ≈ 145, TSD ≈ 11/분)
   // ==========================================================
   var TETRIS_AI_LEVELS = {
-    "초급": { step_ms: 1500, jitter: 450, noise: 0.6, miss: 0.10, miss_top: 3, look: 0, look_top: 0, hold: 0, style: 0, greed: 0, spin: 0 },
-    "중급": { step_ms: 900, jitter: 220, noise: 1.2, miss: 0.08, miss_top: 3, look: 0, look_top: 0, hold: 1, style: 1, greed: 0.0, spin: 0 },
-    "상급": { step_ms: 500, jitter: 90, noise: 0.35, miss: 0.02, miss_top: 3, look: 1, look_top: 6, hold: 1, style: 1, greed: 1.0, spin: 0 },
-    "마스터": { step_ms: 310, jitter: 35, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 8, hold: 1, style: 1, greed: 1.0, spin: 1 },
+    "초급": { step_ms: 1700, jitter: 500, noise: 1.0, miss: 0.18, miss_top: 4, look: 0, look_top: 0, hold: 0, style: 0, greed: 0.0, spin: 0 },
+    "중급": { step_ms: 1300, jitter: 320, noise: 0.5, miss: 0.14, miss_top: 3, look: 0, look_top: 0, hold: 0, style: 0, greed: 0.0, spin: 0 },
+    "상급": { step_ms: 850, jitter: 160, noise: 0.8, miss: 0.06, miss_top: 3, look: 0, look_top: 0, hold: 1, style: 1, greed: 0.5, spin: 0 },
+    "마스터": { step_ms: 520, jitter: 70, noise: 0.2, miss: 0.02, miss_top: 3, look: 1, look_top: 8, hold: 1, style: 1, greed: 1.0, spin: 1 },
     "챔피언": { step_ms: 235, jitter: 30, noise: 0.0, miss: 0.0, miss_top: 0, look: 1, look_top: 10, hold: 1, style: 2, greed: 1.3, spin: 1,
                beam: 10, depth: 4, book: 1, pc_budget: 60 }
   };
@@ -1558,7 +1675,8 @@
     var lm = !!o.levelMode && this.mode === "classic";
     this.core = new GameCore(seed === undefined ? null : seed, lm, target,
                              this.mode === "multi" ? o.rules : null,
-                             this.mode === "multi" ? o.limits : null);
+                             this.mode === "multi" ? o.limits : null,
+                             this.mode);
     this.level_mode = lm;
     var self = this;
     this.core.on_garbage = function (n, awaiting) {      // replay: garbage is an input too
@@ -1634,10 +1752,21 @@
       }
       if (best === null || ++guard > 100000) break;
       this._now = bt;
+      if (this.mode === "ultra" && this.started && !this.paused && !this.game_over &&
+          !this.finished && !this.counting && this.clock.ms() >= ULTRA_MS) {
+        this.core.finished = true;
+        this.finish_sprint();
+        return;
+      }
       this.t[best] = null;
       this["_fire_" + best]();
     }
     this._now = Math.max(this._now, now);
+    if (this.mode === "ultra" && this.started && !this.paused && !this.game_over &&
+        !this.finished && !this.counting && this.clock.ms() >= ULTRA_MS) {
+      this.core.finished = true;
+      this.finish_sprint();
+    }
   };
 
   RP.nextDeadline = function () {
@@ -1932,7 +2061,12 @@
     var rows = info.rows;
     if (rows.length) {
       var core = this.core;
-      if (core.sprint_target && core.lines + rows.length >= core.sprint_target) {
+      var gcNow = 0;
+      if (core.cheese_target) {
+        for (var ci = 0; ci < rows.length; ci++) if (core.board[rows[ci]].indexOf(8) >= 0) gcNow += 1;
+      }
+      if ((core.sprint_target && core.lines + rows.length >= core.sprint_target) ||
+          (core.cheese_target && core.cheese_cleared + gcNow >= core.cheese_target)) {
         this.clock.stop();
         this.clock_locked = true;
       }
@@ -2044,7 +2178,7 @@
     LOCK_DELAY: LOCK_DELAY, MAX_LOCK_RESETS: MAX_LOCK_RESETS,
     DAS: DAS, ARR: ARR, SOFT_DELAY: SOFT_DELAY, SOFT_ARR: SOFT_ARR,
     CLEAR_FRAMES: CLEAR_FRAMES, CLEAR_FRAME_MS: CLEAR_FRAME_MS, CLEAR_TOTAL_MS: CLEAR_TOTAL_MS,
-    NEXT_COUNT: NEXT_COUNT, SPRINT_LINES: SPRINT_LINES, SPRINT_SPEED: SPRINT_SPEED,
+    NEXT_COUNT: NEXT_COUNT, SPRINT_LINES: SPRINT_LINES, SPRINT_SPEED: SPRINT_SPEED, CHEESE_LINES: CHEESE_LINES, CHEESE_INIT: CHEESE_INIT, ULTRA_MS: ULTRA_MS,
     SHAPES: SHAPES, PIECE_NAMES: PIECE_NAMES, TIGHT: TIGHT, trim: trim,
     JLSTZ_KICKS: JLSTZ_KICKS, I_KICKS: I_KICKS,
     ACT: ACT, DEFAULT_KEYS: DEFAULT_KEYS, DEFAULT_SENS: DEFAULT_SENS, SENS_RANGE: SENS_RANGE, EV: EV,
@@ -2056,7 +2190,7 @@
     pyRound: pyRound, Rng: Rng, randomSeed: randomSeed, rotateCW: rotateCW, rotateCCW: rotateCCW,
     GameCore: GameCore, GameClock: GameClock, GameRunner: GameRunner,
     PUYO_W: PUYO_W, PUYO_H: PUYO_H, PUYO_ROWS: PUYO_ROWS,
-    convertAttack: convertAttack, TETRIS_AI_LEVELS: TETRIS_AI_LEVELS, TetrisAI: TetrisAI,
+    convertAttack: convertAttack, applyHandicapAttack: applyHandicapAttack, formatLimitTags: formatLimitTags, TETRIS_AI_LEVELS: TETRIS_AI_LEVELS, TetrisAI: TetrisAI,
     parseBoard: parseBoard, outcomeSound: outcomeSound, fmtTime: fmtTime
   });
 })(typeof window !== "undefined" ? window : globalThis);

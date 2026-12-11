@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-NEON TETRIS 통신 모듈 v5.10.3  (tetris.py 와 같은 폴더에 두세요)
+NEON TETRIS 통신 모듈 v5.11.0  (tetris.py 와 같은 폴더에 두세요)
 - 로컬 대전: UDP 9998(방 탐색) / TCP 9999(방장 중계 유지) + 12초 재접속 복귀
 - 온라인 대전: 공개 MQTT 브로커 TLS(8883) 기반 중계 없는 직접 통신(P2P)
   · 제어(/ctrl), 공격(/atk/{cid}), 보드(/b/{cid}) 토픽 분리 → 방장 중계 부하 제거
@@ -26,7 +26,7 @@ MQTT_PORT = 8883               # 8883 = TLS 암호화 (1883 은 암호화 없음
 MQTT_TLS = True
 MQTT_ROOT = "neontetris_online_v2"
 # ---------------------------------------------------------------------
-VERSION = "5.10.3"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
+VERSION = "5.11.0"                # tetris.py 가 시작할 때 같은 값으로 덮어써요
 
 # paho-mqtt: 없으면 온라인 대전만 비활성 (임포트 시 동기 pip install 차단 방지)
 MQTT_OK = False
@@ -51,12 +51,42 @@ MQTT_KEEPALIVE = 15            # MQTT keepalive(초)
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 # 로컬 참가자가 방장에게 받아 그대로 화면 이벤트로 넘기는 메시지 종류
+MAX_CHAT_LEN = 100
 FORWARD_KINDS = ("START", "SPEC_START", "ATTACK", "ELIMINATED", "RESULT", "ROOM_CLOSED",
                  "JOIN_FAIL", "RULES", "BOARD", "ROLE_FAIL",
                  "PLAYER_OFFLINE", "PLAYER_RECONNECTED", "CHAT", "BG")
 
 MAX_BG_B64 = 24576             # 상대 배경 썸네일 Base64 상한 (약 18KB 바이너리)
 _B64_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
+
+
+BOARD_EXT_KEYS = ("h", "nx", "pc", "atk", "cmb", "b2b", "el", "evt", "to")
+
+
+def _clean_board_ext(msg):
+    """TETR.IO 관전용 선택적 확장 보드 필드 검증 (구버전 9키와 100% 하위 호환)."""
+    out = {}
+    if not isinstance(msg, dict):
+        return out
+    for k, lo, hi in (("h", -1, 6), ("pc", 0, 99999), ("atk", 0, 99999),
+                      ("cmb", 0, 99), ("b2b", 0, 99), ("el", 0, 36000)):
+        if k in msg:
+            try:
+                v = int(msg[k])
+                out[k] = max(lo, min(hi, v))
+            except (TypeError, ValueError):
+                pass
+    if "nx" in msg:
+        raw_nx = msg["nx"]
+        if isinstance(raw_nx, list):
+            out["nx"] = [v for v in raw_nx[:3] if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 6]
+        elif isinstance(raw_nx, str):
+            out["nx"] = [int(ch) for ch in raw_nx if "0" <= ch <= "6"][:3]
+    if "evt" in msg and isinstance(msg["evt"], str):
+        out["evt"] = "".join(ch for ch in msg["evt"] if ord(ch) >= 32)[:16]
+    if "to" in msg and isinstance(msg["to"], str):
+        out["to"] = "".join(ch for ch in msg["to"] if ord(ch) >= 32)[:40]
+    return out
 
 
 def _validate_bg_b64(img):
@@ -410,7 +440,7 @@ class LocalNet:
                     elif kind == "KIND":
                         self.set_client_kind(pid, msg.get("kind"))
                     elif kind == "CHAT":
-                        txt = str(msg.get("text", "")).strip()[:120]
+                        txt = str(msg.get("text", "")).strip()[:MAX_CHAT_LEN]
                         if txt:
                             em = bool(msg.get("emote"))
                             self.broadcast({"type": "CHAT", "id": pid, "text": txt, "emote": em})
@@ -512,10 +542,10 @@ class LocalNet:
         nm = self.nm
         target = str(target_nick or "")[:20]
         if not target:
-            return
+            return False
         with nm.lock:
             if not nm.connected or not nm.in_game or target == nm.nickname:
-                return
+                return False
             mid = nm.match_id
             is_host = nm.is_host
             if is_host:
@@ -526,10 +556,12 @@ class LocalNet:
                 dst_conn = None
                 me_nick = ""
         if is_host:
-            if dst_conn is not None:
-                self.send(dst_conn, {"type": "BG_REQ", "from": me_nick, "match_id": mid})
-        else:
-            self.send_client({"type": "BG_REQ", "target": target, "match_id": mid})
+            if dst_conn is None:
+                return False
+            self.send(dst_conn, {"type": "BG_REQ", "from": me_nick, "match_id": mid})
+            return True
+        self.send_client({"type": "BG_REQ", "target": target, "match_id": mid})
+        return True
 
     def set_client_kind(self, pid, gkind):
         """로컬 방장: 참가자가 게임 종류(t/p) 변경 요청 (대기실에서만 가능)"""
@@ -628,6 +660,7 @@ class LocalNet:
         data = {k: msg[k] for k in nm.BOARD_KEYS if k in msg}
         if "b" not in data:
             return
+        data.update(_clean_board_ext(msg))
         now = time.time()
         with nm.lock:
             if not nm.in_game:
@@ -1670,6 +1703,7 @@ class OnlineNet:
         data = {k: msg[k] for k in nm.BOARD_KEYS if k in msg}
         if not nick or "b" not in data:
             return
+        data.update(_clean_board_ext(msg))
         now = time.time()
         with nm.lock:
             if not nm.in_game:
@@ -1752,10 +1786,10 @@ class OnlineNet:
         nm = self.nm
         target = str(target_nick or "")[:20]
         if not target:
-            return
+            return False
         with nm.lock:
             if not nm.connected or not nm.in_game or target == nm.nickname:
-                return
+                return False
             tcid = nm.match_cids.get(target, "")
             if not tcid:
                 for cid, m in nm.members.items():
@@ -1763,13 +1797,13 @@ class OnlineNet:
                         tcid = cid
                         break
             if not tcid or tcid == nm.cid:
-                return
+                return False
             root = nm.topic_root
             my_cid = nm.cid
             mid = nm.match_id
-        self.mq_publish(f"{root}/ctrl", json.dumps({
+        return self.mq_publish(f"{root}/ctrl", json.dumps({
             "type": "BG_REQ", "cid": my_cid, "target_cid": tcid, "match_id": mid,
-        }))
+        })) is not False
 
     def _on_ctrl_msg(self, root, msg):
         """3) 방 공통 제어 채널 (/ctrl)"""
@@ -2009,7 +2043,7 @@ class OnlineNet:
         nm = self.nm
         if not scid or scid == nm.cid:
             return
-        txt = str(msg.get("text", "")).strip()[:120]
+        txt = str(msg.get("text", "")).strip()[:MAX_CHAT_LEN]
         if not txt:
             return
         with nm.lock:
@@ -2349,7 +2383,7 @@ class NetworkManager:
 
     def send_chat(self, text, emote=False):
         """대기실/관전 채팅 및 빠른 이모티콘 전송 (0.35초 쿨다운)"""
-        txt = str(text or "").strip()[:120]
+        txt = str(text or "").strip()[:MAX_CHAT_LEN]
         if not txt or not self.connected:
             return False
         now = time.time()
@@ -2392,7 +2426,7 @@ class NetworkManager:
         else:
             self.local.broadcast(info)
 
-    def start_game(self, rules=None, limits=None):
+    def start_game(self, rules=None, limits=None, force_ready=False):
         """방장: 모두 준비됐으면 같은 시드로 게임 시작 신호. (성공 여부, 안내 문구)"""
         if not self.is_host:
             return False, "방장만 시작할 수 있어요"
@@ -2417,9 +2451,10 @@ class NetworkManager:
             off = self._offline_players()
             if off:
                 return False, "재접속 대기 중인 참가자: " + ", ".join(off)
-            waiting = self.check_all_ready()
-            if waiting:
-                return False, "아직 준비하지 않은 사람: " + ", ".join(waiting)
+            if not force_ready:
+                waiting = self.check_all_ready()
+                if waiting:
+                    return False, "아직 준비하지 않은 사람: " + ", ".join(waiting)
             seed = random.getrandbits(32)
             self.match_id += 1
             mid = self.match_id
@@ -2566,16 +2601,19 @@ class NetworkManager:
             self.my_bg_b64 = val
 
     def request_bg(self, target_nick):
-        """관전 중인 단일 상대의 배경 썸네일 온디맨드 요청."""
+        """관전 중인 단일 상대의 배경 썸네일 온디맨드 요청. 실제 전송 시 True."""
         if not self.connected or not self.in_game:
-            return
+            return False
         if self.online:
-            self.online_net.request_bg(target_nick)
-            return
-        self.local.request_bg(target_nick)
+            return bool(self.online_net.request_bg(target_nick))
+        return bool(self.local.request_bg(target_nick))
 
     def send_board(self, snap):
-        data = dict(zip(self.BOARD_KEYS, snap))
+        if isinstance(snap, dict):
+            data = {k: snap[k] for k in self.BOARD_KEYS if k in snap}
+            data.update(_clean_board_ext(snap))
+        else:
+            data = dict(zip(self.BOARD_KEYS, snap))
         if self.online:
             self.online_net.send_board(data)
             return

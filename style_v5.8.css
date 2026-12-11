@@ -632,6 +632,7 @@ button {
   flex: 0 0 auto;
   display: flex;
   gap: 8px;
+  height: var(--ctl-h);
   padding-top: 2px;
 }
 
@@ -698,3 +699,62 @@ body.bg-screen .puyoPage { background: transparent; }
 .pnPopCard .pnTitle { text-align: center; }
 .pnPopBody { border-top: 2px solid var(--cyan); padding-top: 2px; }
 .pnPopBody .note { width: 100%; }
+
+
+/* TETR.IO-style full-stage spectator overlay (z-index: #app 1 < #specStage 15 < .page 20) */
+.specStage{position:fixed;inset:0;z-index:15;display:none;flex-direction:column;background:var(--bg,#0a0e1a);color:var(--text,#e8eefc);padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);touch-action:manipulation;user-select:none}
+.specStage.on{display:flex}
+.ssTop{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;background:var(--panel,#12182b);border-bottom:1px solid var(--grid,#232c47);flex:0 0 auto;min-height:42px;flex-wrap:wrap}
+.ssLead{display:flex;align-items:center;gap:8px;min-width:0}
+.ssTitle{font-weight:800;font-size:13px;color:#ff4757;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44vw}
+.ssAlive{font-size:12px;font-weight:700;color:var(--cyan,#38e8ff);background:rgba(56,232,255,.12);padding:2px 7px;border-radius:999px;white-space:nowrap}
+.ssCtrls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ssCtrls .btn.small{padding:4px 8px;font-size:11px;min-height:28px}
+.ssCtrls .btn.small.on{border-color:#4dd0e1;color:#4dd0e1;background:rgba(77,208,225,.16)}
+.ssWrap{position:relative;flex:1 1 auto;min-height:0;width:100%;overflow:hidden}
+#specStageCv{display:block;width:100%;height:100%;touch-action:manipulation}
+.ssBot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px;background:var(--panel,#12182b);border-top:1px solid var(--grid,#232c47);flex:0 0 auto;min-height:38px}
+.ssEmotes{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto}
+.ssEmotes button{padding:4px 9px;font-size:14px;border-radius:8px;border:1px solid var(--grid,#232c47);background:var(--bg,#0a0e1a);color:var(--text,#fff);cursor:pointer}
+.ssHint{font-size:11px;color:var(--muted,#8a96b8);white-space:nowrap}
+@media (max-width:520px){.ssHint{display:none}}
+
+
+/* In-game Patch Notes Modal & clickable #ver */
+#ver{pointer-events:auto;cursor:pointer;text-decoration:underline dotted rgba(56,232,255,.45);text-underline-offset:3px}
+.pnModal{z-index:42}
+.pnModalCard{width:min(94vw,540px);max-height:86vh;display:flex;flex-direction:column;gap:8px;padding:14px}
+.pnModalHdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pnFilters{display:flex;gap:5px;flex-wrap:wrap}
+.pnFilters .btn.small{padding:4px 9px;font-size:11px}
+.pnFilters .btn.small.on{border-color:var(--cyan,#38e8ff);color:var(--bg,#0a0e1a);background:var(--cyan,#38e8ff)}
+.pnModalList{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+.pnDet summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.pnDet summary::-webkit-details-marker{display:none}
+
+/* ---- v5.11 Phase 1: In-Game Guide Modal + Spectate 100-Char Side Chat ---- */
+.gdModal{z-index:42}
+.gdCard{max-width:520px;width:min(94vw,520px);max-height:86vh;display:flex;flex-direction:column;gap:8px;padding:14px}
+.gdHdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gdHdr h2{margin:0;font-size:17px;color:var(--cyan)}
+.gdTabs{display:flex;flex-wrap:wrap;gap:6px}
+.gdTab{padding:6px 10px;border-radius:8px;border:1px solid var(--grid);background:var(--btn);color:var(--text);font-size:12px;font-weight:700;cursor:pointer}
+.gdTab.on{background:var(--cyan);color:var(--bg);border-color:var(--cyan)}
+.gdBody{overflow-y:auto;display:flex;flex-direction:column;gap:8px;max-height:58vh;padding-right:2px}
+.gdSec{background:var(--btn);border:1px solid var(--grid);border-radius:10px;padding:10px}
+.gdSec h3{margin:0 0 6px;font-size:13px;color:var(--cyan)}
+.gdSec ul{margin:0;padding-left:16px;font-size:12px;line-height:1.55;color:var(--text)}
+.gdSec li{margin-bottom:3px}
+
+.ssChat{flex:0 0 auto;background:rgba(14,17,28,.92);border-top:1px solid rgba(0,245,255,.25);padding:4px 8px}
+.ssChatHdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ssChatToggle{background:var(--btn);color:var(--cyan);border:1px solid rgba(0,245,255,.35);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer}
+.ssUnread{display:inline-block;margin-left:4px;padding:0 5px;border-radius:10px;background:var(--pink);color:#fff;font-size:10px;font-weight:800}
+.ssChatCnt{font-size:11px;color:var(--text);opacity:.65}
+.ssChatCnt.warn{color:var(--pink);opacity:1;font-weight:700}
+.ssChatBody{margin-top:5px;display:flex;flex-direction:column;gap:5px}
+.ssChatLog{max-height:110px;overflow-y:auto;font-size:12px;line-height:1.4;background:rgba(8,10,18,.75);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:3px;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+.ssChatMsg b{color:var(--cyan);margin-right:4px}
+.ssChatRow{display:flex;gap:6px}
+#ssChatIn{flex:1 1 auto;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid var(--grid);background:var(--bg);color:var(--text);font-size:13px;-webkit-user-select:text;user-select:text;touch-action:manipulation}
+#ssChatSend{flex:0 0 auto;padding:7px 12px;border-radius:8px;border:0;background:var(--cyan);color:var(--bg);font-size:12px;font-weight:800;cursor:pointer}

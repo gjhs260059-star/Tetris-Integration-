@@ -1,21 +1,21 @@
 {
-  "version": "5.10.3",
+  "version": "5.11.0",
   "files": [
     {
       "name": "tetris.py",
-      "sha256": "e17ad7783a7ae2c45b74eefa59710263a77817d5dd007e041626c7a3b64d79f8"
+      "sha256": "1bf09bf5cb47e3f1d7bf223389fc55ed6e1beb031c28f96409c9862bc150c3a8"
     },
     {
       "name": "tetris_net.py",
-      "sha256": "6b1ff046e8befabc97eff3ce14eddd69cd48922f49bfb3e15945ce02d8e6fcfb"
+      "sha256": "d2ed8680e5a14dab26fc46aedec296ec794d63d977ea8f2257258747992e3123"
     },
     {
       "name": "puyo.py",
-      "sha256": "afef3be214c068264d69feee28b2a3433f60b1b333984f56eb4201b5a1011d91"
+      "sha256": "590b6dec2b1a77fc7b520955e2ee828be6ed051848fd881c2641ef46e3c1fdd0"
     },
     {
       "name": "patchnotes.py",
-      "sha256": "8ad184ed013baa2645a47c9ee208612ee1867324ff619d2c4fec71088cc8079e"
+      "sha256": "fe5be317be6dd460ab647c774445e1eb372062b4e0e1a6c92834f87b3d4dab76"
     }
   ]
 }

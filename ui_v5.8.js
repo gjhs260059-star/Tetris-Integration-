@@ -76,6 +76,7 @@
     haptic: true,
     wakeLock: true,
     leftHanded: false,
+    btnScale: 1.0,
     hardDropGuard: true,
     swipeHardDrop: true,
     bg_opts: {
@@ -191,6 +192,7 @@
     ["fx_particles", "fx_combo", "fx_perfect", "bgm_on", "haptic", "wakeLock", "leftHanded", "hardDropGuard", "swipeHardDrop"].forEach(function (k) {
       if (k in data) settings[k] = !!data[k];
     });
+    if (isNum(data.btnScale)) settings.btnScale = (data.btnScale <= 0.92 ? 0.85 : (data.btnScale >= 1.08 ? 1.15 : 1.0));
     [["bgm_volume", "bgm_volume"], ["sfx_volume", "sfx_volume"]].forEach(function (p) {
       var v = data[p[0]];
       if (isNum(v)) settings[p[1]] = clamp(Math.trunc(v), 0, 100);
@@ -225,6 +227,7 @@
       haptic: settings.haptic,
       wakeLock: settings.wakeLock,
       leftHanded: settings.leftHanded,
+      btnScale: settings.btnScale,
       hardDropGuard: settings.hardDropGuard,
       swipeHardDrop: settings.swipeHardDrop,
       bg_opts: sanitizeBgOpts(settings.bg_opts)
@@ -285,6 +288,11 @@
   function applyLayoutPrefs() {
     var topEl = doc.getElementById("top");
     if (topEl) topEl.classList.toggle("left-handed", !!settings.leftHanded);
+    var vh = global.innerHeight || 640;
+    var bs = (settings && settings.btnScale) || 1.0;
+    var ctlH = Math.round(clamp(vh * 0.11 * bs, 54, 132));
+    doc.documentElement.style.setProperty("--ctl-h", ctlH + "px");
+    if (el && el.top && el.board) layout();
   }
 
   // ==========================================================
@@ -473,7 +481,7 @@
    "vTime", "vApm", "mini", "kBest", "kLevel", "bTarget", "bSurrender", "mMulti", "mAiVs", "mInstall", "specEmotes", "pauseTitle", "oWatch",
    "bHold", "bSoft", "bCcw", "bPause", "status", "controls", "bLeft", "bRot", "bRight",
    "pgMenu", "pgPause", "pgOver", "pgSettings", "pgView", "settingsBody", "viewBody", "vTitle", "vBack",
-   "menuSub", "menuBest", "mClassic", "mLevel", "mSprint", "mPuyo", "mStats", "mAch", "mTheme",
+   "menuSub", "menuBest", "mClassic", "mLevel", "mSprint", "mCheese", "mUltra", "mPuyo", "mStats", "mAch", "mTheme",
    "mSettings", "mNotes", "pResume", "pRestart", "pMenu", "pauseInfo", "oResult", "oReplay", "oAgain", "oMenu", "overInfo", "overTitle",
    "sBack", "bgFile"].forEach(function (id) { el[id] = $(id); });
 
@@ -553,6 +561,26 @@
       text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
       var best = sprint.best_ms();
       text(g, best ? "BEST " + NT.fmtTime(best) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
+      return;
+    }
+    if (runner.mode === "cheese") {
+      var cdone = core.finished;
+      text(g, cdone ? "CHEESE CLEAR!" : "CHEESE FAILED", w / 2, h * 0.32, cdone ? th.C_CYAN : th.C_PINK, c * 0.65);
+      var ct = lastSummary ? lastSummary.time_ms : runner.ms();
+      text(g, cdone ? NT.fmtTime(ct) : "🧀 " + core.cheese_cleared + " / " + (NT.CHEESE_LINES || 18),
+           w / 2, h * 0.43, th.C_TEXT, c * 0.78);
+      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
+      var cbest = stats.totals("cheese").best_time_ms;
+      text(g, cbest ? "BEST " + NT.fmtTime(cbest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
+      return;
+    }
+    if (runner.mode === "ultra") {
+      var udone = core.finished;
+      text(g, udone ? "ULTRA FINISH!" : "ULTRA OVER", w / 2, h * 0.32, udone ? th.C_CYAN : th.C_PINK, c * 0.65);
+      text(g, num(core.score), w / 2, h * 0.43, th.C_TEXT, c * 0.8);
+      text(g, "LINES " + core.lines, w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
+      var ubest = stats.totals("ultra").best_score || 0;
+      text(g, ubest ? "BEST " + num(ubest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
       return;
     }
     text(g, "GAME OVER", w / 2, h * 0.30, th.C_PINK, c * 0.7);
@@ -844,7 +872,7 @@
     if (!runner) return;
     var ms = runner.ms(), mins = ms / 60000;
     var apm = mins > 0.05 ? runner.core.stats.actions / mins : 0;
-    var t = NT.fmtTime(ms);
+    var t = runner.mode === "ultra" ? NT.fmtTime(Math.max(0, (NT.ULTRA_MS || 120000) - ms)) : NT.fmtTime(ms);
     if (t !== lastTime) { el.vTime.textContent = t; lastTime = t; }
     var a = String(Math.round(apm));
     if (a !== lastApm) { el.vApm.textContent = a; lastApm = a; }
@@ -856,13 +884,20 @@
     var specMode = spectating();
     var score = specMode ? "-" : num(core.score);
     if (score !== lastScore) { el.vScore.textContent = score; lastScore = score; }
-    var title = mode === "sprint" ? "SPRINT" : mode === "multi" ? "VERSUS" : "TETRIS";
+    var title = mode === "sprint" ? "SPRINT" : mode === "cheese" ? "CHEESE" : mode === "ultra" ? "ULTRA" : mode === "multi" ? "VERSUS" : "TETRIS";
     if (title !== lastMode) { el.vMode.textContent = title; lastMode = title; }
     var best, lines;
     if (mode === "sprint") {
       var b = sprint.best_ms();
       best = b ? NT.fmtTime(b) : "--";
       lines = Math.min(core.lines, SPRINT_LINES) + " / " + SPRINT_LINES;
+    } else if (mode === "cheese") {
+      var cb = stats.totals("cheese").best_time_ms;
+      best = cb ? NT.fmtTime(cb) : "--";
+      lines = "🧀 " + core.cheese_cleared + "/" + (NT.CHEESE_LINES || 18);
+    } else if (mode === "ultra") {
+      best = num(Math.max(stats.totals("ultra").best_score || 0, core.score));
+      lines = String(core.lines);
     } else if (mode === "multi") {
       best = runner.alive_text || "-";          // tetris.py: ALIVE n/m  |  LINES n  |  ATK n
       lines = specMode ? "-" : String(core.lines);
@@ -904,7 +939,8 @@
     var oldCell = cell, oldDpr = dpr;
     dpr = Math.min(3, global.devicePixelRatio || 1);
     var vh = global.innerHeight;
-    var ctlH = Math.round(clamp(vh * 0.11, 64, 112));
+    var bs = (settings && settings.btnScale) || 1.0;
+    var ctlH = Math.round(clamp(vh * 0.11 * bs, 54, 132));
     doc.documentElement.style.setProperty("--ctl-h", ctlH + "px");
 
     var tw = el.top.clientWidth, thh = el.top.clientHeight;
@@ -997,11 +1033,11 @@
       mode: runner.mode, outcome: outcome, date: S.nowStamp(),
       time_ms: timeMs, score: c.score, lines: c.lines, level: c.current_level(),
       apm: st.actions / mins, ppm: c.lines / mins,
-      stats: st, pieces_total: pieces, record: null, replay: null, new_ach: []
+      stats: st, pieces_total: pieces, cheese_cleared: c.cheese_cleared || 0, record: null, replay: null, new_ach: []
     };
     try {
       emit("finalize", summary, runner);          // stage 3: replay saving sets summary.replay
-      if (outcome === "cleared") {
+      if (outcome === "cleared" && runner.mode === "sprint") {
         summary.record = sprint.add({ time_ms: timeMs, date: summary.date, apm: S.round1(summary.apm),
                                       lines: c.lines, pieces: pieces, replay: summary.replay });
       }
@@ -1077,12 +1113,15 @@
     var summary = finalizeGame("cleared");
     var t = summary ? summary.time_ms : runner.ms();
     var kind = summary ? summary.record : null;
-    if (kind) {
+    if (runner.mode === "ultra") {
+      runner.status = "⏱ 2분 울트라 종료!  " + num(runner.core.score) + " 점";
+      play("levelup");
+    } else if (kind) {
       runner.status = "🎉 NEW RECORD!  " + NT.fmtTime(t);
       fx.record(cell, th);
       play("record");
     } else {
-      runner.status = "완주!  " + NT.fmtTime(t);
+      runner.status = (runner.mode === "cheese" ? "🧀 치즈 클리어!  " : "완주!  ") + NT.fmtTime(t);
       play("levelup");
     }
     setTrack(null);
@@ -1165,6 +1204,7 @@
   }
 
   function goMenu() {
+    if (NT.UI && typeof NT.UI.onLeaveSpecStage === "function") NT.UI.onLeaveSpecStage();
     WakeLock.release();
     if (screen === "game") leaveGame();
     clearTimeout(overTimer);
@@ -1227,11 +1267,15 @@
     }
     el.oAgain.style.display = "";
     var core = runner.core, ms = lastSummary ? lastSummary.time_ms : runner.ms(), mins = ms / 60000;
-    var sprintMode = runner.mode === "sprint", multi = runner.mode === "multi";
+    var sprintMode = runner.mode === "sprint", cheeseMode = runner.mode === "cheese",
+        ultraMode = runner.mode === "ultra", multi = runner.mode === "multi";
     var mr = multi ? runner.match_result : null;
     el.overTitle.textContent = multi ? (mr && mr.won ? "VICTORY!" : "ELIMINATED")
-      : sprintMode ? (core.finished ? "SPRINT CLEAR!" : "SPRINT FAILED") : "GAME OVER";
-    el.overTitle.style.color = (sprintMode && core.finished) || (mr && mr.won) ? "var(--cyan)" : "var(--pink)";
+      : sprintMode ? (core.finished ? "SPRINT CLEAR!" : "SPRINT FAILED")
+      : cheeseMode ? (core.finished ? "CHEESE CLEAR!" : "CHEESE FAILED")
+      : ultraMode ? (core.finished ? "ULTRA FINISH!" : "ULTRA OVER")
+      : "GAME OVER";
+    el.overTitle.style.color = ((sprintMode || cheeseMode || ultraMode) && core.finished) || (mr && mr.won) ? "var(--cyan)" : "var(--pink)";
     el.overInfo.innerHTML = resRows([
       multi ? ["순위", esc(mr && mr.text ? mr.text : "결과 대기 중...")] : ["SCORE", num(core.score)],
       ["LINES", core.lines],
@@ -1264,6 +1308,8 @@
   function refreshMenu() {
     el.mClassic.textContent = "일반 모드" + (gameInProgress("classic") ? " (이어하기)" : "");
     el.mSprint.textContent = "스프린트 모드 (40줄)" + (gameInProgress("sprint") ? " (이어하기)" : "");
+    if (el.mCheese) el.mCheese.textContent = "🧀 치즈 레이스 (18줄)" + (gameInProgress("cheese") ? " (이어하기)" : "");
+    if (el.mUltra) el.mUltra.textContent = "⏱ 2분 울트라" + (gameInProgress("ultra") ? " (이어하기)" : "");
     el.mLevel.textContent = "레벨업 모드: " + (settings.level_mode ? "ON" : "OFF");
     el.menuSub.textContent = "v" + NT.VERSION + " · " + (settings.level_mode
       ? "레벨업 모드: 줄을 지울수록 빨라져요." : "클래식 모드: 속도 고정.");
@@ -1319,6 +1365,7 @@
   var viewBack = null;
   /** open_page for the generic view page */
   function openView(name, title, backText, backFn) {
+    if (NT.UI && typeof NT.UI.onLeaveSpecStage === "function") NT.UI.onLeaveSpecStage();
     if (screen === "game") leaveGame();
     clearTimeout(overTimer);
     screen = name;
@@ -1339,7 +1386,7 @@
     ACHS: ACHS, TOUCH_DEFAULT: TOUCH_DEFAULT, TOUCH_RANGE: TOUCH_RANGE,
     mk: mk, section: section, kvRows: kvRows, plain: plain,
     pieceBars: pieceBars, btn: btn, openView: openView,
-    num: num, clamp: clamp,
+    num: num, clamp: clamp, now: now, layout: layout,
     settings: settings, saveSettings: saveSettings,
     scores: scores, stats: stats, sprint: sprint, ach: ach,
     A: A, play: play, setTrack: setTrack, syncFxFlags: syncFxFlags,
@@ -1407,6 +1454,8 @@
       e.preventDefault();
       if (screen === "settings") closeSettings();
       else if (screen === "game") {
+        if (!el.pgPause.classList.contains("show") && !el.pgOver.classList.contains("show") &&
+            NT.UI.onGameKey && NT.UI.onGameKey("escape")) return;
         if (el.pgPause.classList.contains("show")) resumeGame();
         else if (el.pgOver.classList.contains("show")) gameMenu();
         else if (ended()) showOverCard();
@@ -1582,18 +1631,36 @@
     // pages
     el.mClassic.addEventListener("click", function () { startMode("classic"); });
     el.mSprint.addEventListener("click", function () { startMode("sprint"); });
+    if (el.mCheese) el.mCheese.addEventListener("click", function () { startMode("cheese"); });
+    if (el.mUltra) el.mUltra.addEventListener("click", function () { startMode("ultra"); });
     if (el.mPuyo) el.mPuyo.addEventListener("click", function () { if (NT.PuyoUI) NT.PuyoUI.startSingle(); });
     el.mLevel.addEventListener("click", function () { setLevelMode(!settings.level_mode); });
     el.mStats.addEventListener("click", function () { openStats("classic"); });
     el.mAch.addEventListener("click", openAchievements);
     el.mTheme.addEventListener("click", function () { openThemes(null); });
     el.mSettings.addEventListener("click", openSettings);
+    var mGuideBtn = doc.getElementById("mGuide");
+    if (mGuideBtn) mGuideBtn.addEventListener("click", function () { pages.openGuideModal(); });
     if (el.mNotes) el.mNotes.addEventListener("click", function () { pages.openPatchNotes(); });
     el.mMulti.addEventListener("click", function () { if (NT.UI.openMulti) NT.UI.openMulti(); });
     if (el.mAiVs) el.mAiVs.addEventListener("click", function () { if (NT.UI.openAiVs) NT.UI.openAiVs(); });
     applyLayoutPrefs();
     el.pResume.addEventListener("click", resumeGame);
     el.pRestart.addEventListener("click", function () { startGame({ mode: runner ? runner.mode : "classic" }); });
+    var pGuideBtn = doc.getElementById("pGuide");
+    if (pGuideBtn) pGuideBtn.addEventListener("click", function () { pages.openGuideModal(); });
+    var pNotesBtn = doc.getElementById("pNotes");
+    if (pNotesBtn) pNotesBtn.addEventListener("click", function () { pages.openPatchModal(); });
+    var verEl = doc.getElementById("ver");
+    if (verEl) {
+      verEl.title = "패치 노트 보기";
+      verEl.addEventListener("click", function () {
+        if (screen === "game" && runner && runner.mode !== "multi" && !runner.game_over && !runner.paused && !runner.counting) {
+          runner.pause(now());
+        }
+        pages.openPatchModal();
+      });
+    }
     el.pMenu.addEventListener("click", gameMenu);
     el.oResult.addEventListener("click", function () { if (lastSummary) openResults(lastSummary); });
     el.oReplay.addEventListener("click", function () {      // replay_last
@@ -1628,7 +1695,7 @@
       });
     });
     doc.addEventListener("touchmove", function (e) {
-      if (!e.target.closest || !e.target.closest(".page")) e.preventDefault();
+      if (!e.target.closest || !e.target.closest(".page, .ssChatLog, .ssEmotes")) e.preventDefault();
     }, { passive: false });
 
     // app hidden / focus lost -> release keys, pause (leave_game_screen)
@@ -1645,7 +1712,7 @@
       try { recordScore(); finalizeGame("aborted"); saveSettings(); } catch (e) { /* ignore */ }
     });
 
-    // v5.10.3: 업데이트 후 처음이면 '새 버전 패치 노트' 팝업 1회
+    // v5.11.0: 업데이트 후 처음이면 '새 버전 패치 노트' 팝업 1회
     setTimeout(function () { try { pages.checkPatchNotes(); } catch (e) { /* ignore */ } }, 500);
 
     global.addEventListener("resize", queueLayout);
@@ -1668,7 +1735,7 @@
   }
 
   NT.UI = {
-    version: "5.10.3",
+    version: "5.11.0",
     themes: THEMES,
     applyTheme: function (name) { if (name !== undefined) setTheme(name); else applyTheme(); },
     get theme() { return th; },
@@ -1690,6 +1757,8 @@
     openThemes: openThemes,
     openSettings: openSettings,
     openPatchNotes: function () { pages.openPatchNotes(); },
+    openGuideModal: function () { pages.openGuideModal(); },
+    openPatchModal: function () { pages.openPatchModal(); },
     openResults: openResults,
     openView: openView,
     setSens: function (k, v) {         // set_sens (used by calib_v5.4.js)

@@ -378,7 +378,7 @@
   PP.reset = function () {
     var d = this.data;
     this.core = new NT.GameCore(int(d.seed || 0) >>> 0, d.level_mode === undefined ? true : !!d.level_mode,
-                                int(d.sprint_target || 0), d.rules || null, d.limits || null);
+                                int(d.sprint_target || 0), d.rules || null, d.limits || null, d.mode || "classic");
     this.idx = 0;
     this.pending = null;          // [lock info, clear-animation end time]
     this.t = 0;
@@ -470,12 +470,16 @@
   function fmtTime(ms) { return NT.fmtTime(ms); }
   function fmtDur(ms) { return NT.Stores ? NT.Stores.fmtDur(ms) : Math.floor(int(ms) / 1000) + "초"; }
   function num(n) { return Number(n || 0).toLocaleString("en-US"); }
-  function modeName(m) { return m === "sprint" ? "스프린트" : m === "multi" ? "멀티" : "일반"; }
+  function modeName(m) { return m === "sprint" ? "스프린트" : m === "cheese" ? "치즈 18L" : m === "ultra" ? "2분 울트라" : m === "multi" ? "멀티" : "일반"; }
   function resultText(meta) {
     var outcome = meta.outcome;
     if (meta.mode === "sprint") {
       return outcome === "cleared" ? "완주 " + fmtTime(meta.time_ms)
         : (outcome === "gameover" ? "실패" : "중단") + " " + int(meta.lines) + "/" + NT.SPRINT_LINES + "줄";
+    }
+    if (meta.mode === "cheese") {
+      return outcome === "cleared" ? "치즈 클리어 " + fmtTime(meta.time_ms)
+        : (outcome === "gameover" ? "실패" : "중단") + " · " + int(meta.lines) + "줄";
     }
     if (meta.mode === "multi") {
       return (outcome === "win" ? "승리" : outcome === "aborted" ? "중단" : "탈락") + " · " + int(meta.lines) + "줄";

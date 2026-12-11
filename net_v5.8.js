@@ -1,7 +1,7 @@
-/* NEON TETRIS v5.10.3-mobile — net_v5.8.js
+/* NEON TETRIS v5.11.0-mobile — net_v5.8.js
  *
  * Online P2P multiplayer over MQTT 3.1.1 over WebSocket, 100% wire-compatible
- * with PC tetris_net.py (OnlineNet v5.10.3, topic root "neontetris_online_v2"):
+ * with PC tetris_net.py (OnlineNet v5.11.0, topic root "neontetris_online_v2"):
  *   {root}/{code}/ctrl          room control (JOIN/JOIN_OK/JOIN_FAIL/STATE/SYNC/
  *                               READY/ROLE_REQ/ROLE_FAIL/KIND/RULES/START/DEAD/
  *                               HOST_TRANSFER/OFFLINE/RECONNECTED/LEAVE/CHAT/BG_REQ)
@@ -25,16 +25,18 @@
   var MQTT_WS_PATH = "/mqtt";
   var MQTT_KEEPALIVE = 30;
   var MQTT_ROOT = "neontetris_online_v2";
-  var VERSION = "5.10.3";
+  var VERSION = "5.11.0";
   var MAX_PLAYERS = 40;            // PC tetris_net.py MAX_PLAYERS 와 동일 (관전자 제외)
   var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   var BOARD_KEYS = ["b", "pi", "r", "x", "y", "sc", "ln", "inc", "k"];
+  var BOARD_EXT_KEYS = ["h", "nx", "pc", "atk", "cmb", "b2b", "el", "evt", "to"];
   var VALID_KINDS = { t: true, p: true };
   var MAX_MEMBERS = 256;           // 스냅샷 멤버 상한 (참가자 40 + 관전자; PC 는 관전자 수 제한 없음)
   var MAX_ATTACK_LINES = 500;
   var MAX_BG_B64 = 24576;
   var B64_RE = /^[A-Za-z0-9+/=]+$/;
   var RECONNECT_GRACE = 12000;
+  var MAX_CHAT_LEN = 100;
   var CHAT_COOLDOWN_MS = 350;
   var SPEC_INTERVAL_MS = 500;
   var WATCHDOG_STEP = 1000;
@@ -196,6 +198,23 @@
       if (!(out.pi === -1 || (out.pi >= 11 && out.pi <= 44))) out.pi = -1;
       out.r = ((out.r % 4) + 4) % 4;
     }
+    var extInt = [["h", -1, 6], ["pc", 0, 99999], ["atk", 0, 99999], ["cmb", 0, 99], ["b2b", 0, 99], ["el", 0, 36000]];
+    for (var ei = 0; ei < extInt.length; ei++) {
+      var ek = extInt[ei][0];
+      if (hasOwn(msg, ek)) {
+        var ev = typeof msg[ek] === "number" ? Math.trunc(msg[ek]) : parseInt(msg[ek], 10);
+        if (!isNaN(ev)) out[ek] = clamp(ev, extInt[ei][1], extInt[ei][2]);
+      }
+    }
+    if (hasOwn(msg, "nx")) {
+      if (Array.isArray(msg.nx)) {
+        out.nx = msg.nx.slice(0, 3).filter(function (v) { return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 6; });
+      } else if (typeof msg.nx === "string") {
+        out.nx = msg.nx.replace(/[^0-6]/g, "").slice(0, 3).split("").map(function (c) { return parseInt(c, 10); });
+      }
+    }
+    if (hasOwn(msg, "evt") && typeof msg.evt === "string") out.evt = cleanText(msg.evt, 16);
+    if (hasOwn(msg, "to") && typeof msg.to === "string") out.to = cleanText(msg.to, 40);
     return out;
   }
   function randBytes(n) {
@@ -1192,7 +1211,7 @@
   };
 
   NP._ctrlReady = function (scid, msg) {
-    if (this.inGame || !hasOwn(this.members, scid)) return;
+    if (scid === this.cid || this.inGame || !hasOwn(this.members, scid)) return;
     this.members[scid].ready = !!msg.ready;
     this._emitPlayers();
   };
@@ -1208,7 +1227,7 @@
 
   NP._ctrlChat = function (scid, msg) {
     if (!scid || scid === this.cid) return;
-    var txt = cleanText(msg.text, 120);
+    var txt = cleanText(msg.text, MAX_CHAT_LEN);
     if (!txt) return;
     var m = this.members[scid];
     if (!m) return;
@@ -1237,6 +1256,7 @@
   };
 
   NP._ctrlRules = function (scid, msg) {
+    if (scid === this.cid) return;
     if (this.hostCid && hasOwn(this.members, this.hostCid) && scid !== this.hostCid) return;
     var rinfo = { rules: msg.rules || null, limits: msg.limits || null };
     this.rulesInfo = rinfo;
@@ -1244,6 +1264,7 @@
   };
 
   NP._ctrlStart = function (scid, msg) {
+    if (scid === this.cid) return;
     if (this.hostCid && hasOwn(this.members, this.hostCid) && scid !== this.hostCid) return;
     var ids = Array.isArray(msg.players) ? msg.players.map(cleanNick).filter(Boolean) : [];
     if (!ids.length) return;
@@ -1452,7 +1473,7 @@
   };
 
   NP.sendChat = function (text, emote) {
-    var txt = cleanText(text, 120);
+    var txt = cleanText(text, MAX_CHAT_LEN);
     if (!txt || !this.connected || !this._onlineJoined) return false;
     var now = Date.now();
     if (now - this._lastChatTs < CHAT_COOLDOWN_MS) return false;
@@ -1465,7 +1486,7 @@
     return true;
   };
 
-  NP.startGame = function (rules, limits) {
+  NP.startGame = function (rules, limits, forceReady) {
     if (!this.connected || !this.isHost || this.inGame) {
       return { ok: false, err: "방장만 대기실에서 시작할 수 있어요" };
     }
@@ -1478,7 +1499,7 @@
       kinds[ord[i].id] = normKind(ord[i].kind);
     }
     if (ids.length < 2) return { ok: false, err: "참가자가 2명 이상 필요해요" };
-    if (!this.checkAllReady()) return { ok: false, err: "모든 참가자가 준비 완료를 눌러야 해요" };
+    if (!forceReady && !this.checkAllReady()) return { ok: false, err: "모든 참가자가 준비 완료를 눌러야 해요" };
     var seed = NT.randomSeed ? NT.randomSeed() : (Math.floor(Math.random() * 0xFFFFFFFF) >>> 0);
     this.matchId += 1;
     this.inGame = true;
@@ -1550,6 +1571,7 @@
       for (var i = 0; i < BOARD_KEYS.length && i < snap.length; i++) data[BOARD_KEYS[i]] = snap[i];
     } else if (isObj(snap)) {
       BOARD_KEYS.forEach(function (k) { if (hasOwn(snap, k)) data[k] = snap[k]; });
+      BOARD_EXT_KEYS.forEach(function (k) { if (hasOwn(snap, k)) data[k] = snap[k]; });
     }
     if (!hasOwn(data, "k")) data.k = "t";
     this._mqPublish(this.topicRoot + "/b/" + this.cid, data);
