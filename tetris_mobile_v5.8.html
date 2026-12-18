@@ -83,32 +83,108 @@
 <!-- 메인 메뉴 -->
 <div class="page show" id="pgMenu">
   <div style="flex:1 1 0"></div>
-  <h1 class="title cyan">NEON</h1>
-  <h1 class="title pink">TETRIS</h1>
+  <div class="menuLogoRow">
+    <h1 class="title cyan">NEON</h1>
+    <h1 class="title pink">TETRIS</h1>
+  </div>
   <div class="sub best" id="menuBest">BEST 0 | SPRINT -- | 🏆 0/0</div>
   <div class="sub" id="menuSub">v6.0.0</div>
-  <div class="menuBtns">
-    <button class="btn" id="mClassic">일반 모드</button>
-    <button class="btn pink" id="mLevel">레벨업 모드: ON</button>
-    <button class="btn" id="mSprint">스프린트 모드 (40줄)</button>
-    <button class="btn" id="mCheese">🧀 치즈 레이스 (18줄)</button>
-    <button class="btn" id="mUltra">⏱ 2분 울트라</button>
-    <button class="btn" id="mPuyo">🟢 뿌요뿌요 (싱글)</button>
-    <button class="btn" id="mSwap">🔄 스왑 모드 (테트리스↔뿌요)</button>
-    <button class="btn" id="mFusion">🧬 퓨전 모드 (테트리스+뿌요)</button>
-    <button class="btn" id="mStats">기록 및 통계</button>
-    <button class="btn" id="mMulti">멀티플레이 (PC 크로스플레이)</button>
-    <button class="btn" id="mAiVs">🤖 AI 대전 (오프라인)</button>
-    <button class="btn" id="mReplay">리플레이</button>
-    <button class="btn" id="mAch">업적</button>
-    <button class="btn" id="mTheme">스킨 및 테마</button>
-    <button class="btn" id="mSettings">설정</button>
-    <button class="btn" id="mGuide">📖 게임 가이드</button>
-    <button class="btn" id="mNotes">📜 패치 노트</button>
-    <button class="btn pink" id="mInstall" style="display:none">📲 앱으로 설치 (PWA)</button>
+
+  <div class="menuShell">
+    <div class="menuTabs" id="menuTabs" role="tablist">
+      <button type="button" class="menuTabBtn on" data-tab="tabVs" role="tab" aria-selected="true">⚔️ 대전</button>
+      <button type="button" class="menuTabBtn" data-tab="tabSolo" role="tab" aria-selected="false">🎮 싱글·뿌테</button>
+      <button type="button" class="menuTabBtn" data-tab="tabMore" role="tab" aria-selected="false">⚙️ 기록·설정</button>
+    </div>
+
+    <div class="menuPane on" id="tabVs" role="tabpanel">
+      <button class="btn menuHero" id="mMulti">
+        <span class="mTitle">🌐 온라인 멀티플레이</span>
+        <span class="mSub">방 코드 입장 · 관전 스테이지 · 시리즈전 · 핸디캡</span>
+      </button>
+      <button class="btn pink menuHero" id="mAiVs">
+        <span class="mTitle">🤖 AI 대전 (오프라인)</span>
+        <span class="mSub">초급~챔피언 5단계 · FT1 / FT2 / FT3 선승제</span>
+      </button>
+    </div>
+
+    <div class="menuPane" id="tabSolo" role="tabpanel">
+      <div class="menuGrid">
+        <button class="btn menuCard" id="mClassic">
+          <span class="mTitle">일반 모드</span>
+          <span class="mSub">클래식 무한 스코어</span>
+        </button>
+        <button class="btn pink menuCard" id="mLevel">
+          <span class="mTitle">레벨업 모드: ON</span>
+          <span class="mSub">탭해서 속도 증가 전환</span>
+        </button>
+        <button class="btn menuCard" id="mSprint">
+          <span class="mTitle">스프린트 (40줄)</span>
+          <span class="mSub">40줄 타임어택</span>
+        </button>
+        <button class="btn menuCard" id="mCheese">
+          <span class="mTitle">🧀 치즈 (18줄)</span>
+          <span class="mSub">다운스택 18줄</span>
+        </button>
+        <button class="btn menuCard" id="mUltra">
+          <span class="mTitle">⏱ 2분 울트라</span>
+          <span class="mSub">2분 최고 점수 도전</span>
+        </button>
+        <button class="btn menuCard puyo" id="mPuyo">
+          <span class="mTitle">🟢 뿌요뿌요</span>
+          <span class="mSub">싱글 연쇄 챌린지</span>
+        </button>
+        <button class="btn menuCard mix" id="mSwap">
+          <span class="mTitle">🔄 스왑 모드</span>
+          <span class="mSub">25초 테트리스↔뿌요</span>
+        </button>
+        <button class="btn menuCard mix" id="mFusion">
+          <span class="mTitle">🧬 퓨전 모드</span>
+          <span class="mSub">단일 보드 혼합 체인</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="menuPane" id="tabMore" role="tabpanel">
+      <div class="menuGrid">
+        <button class="btn menuCard" id="mStats">
+          <span class="mTitle">📊 기록 및 통계</span>
+          <span class="mSub">모드별 전적</span>
+        </button>
+        <button class="btn menuCard" id="mReplay">
+          <span class="mTitle">🎬 리플레이</span>
+          <span class="mSub">최근 플레이 재생</span>
+        </button>
+        <button class="btn menuCard" id="mAch">
+          <span class="mTitle">🏆 업적</span>
+          <span class="mSub">달성 목록</span>
+        </button>
+        <button class="btn menuCard" id="mTheme">
+          <span class="mTitle">🎨 스킨 및 테마</span>
+          <span class="mSub">배경·블록 컬러</span>
+        </button>
+        <button class="btn menuCard" id="mSettings">
+          <span class="mTitle">⚙️ 설정</span>
+          <span class="mSub">조작감·터치바·알림</span>
+        </button>
+        <button class="btn menuCard" id="mGuide">
+          <span class="mTitle">📖 게임 가이드</span>
+          <span class="mSub">조작·스왑/퓨전 규칙</span>
+        </button>
+        <button class="btn menuCard" id="mNotes">
+          <span class="mTitle">📜 패치 노트</span>
+          <span class="mSub">v6.0.0 변경 사항</span>
+        </button>
+        <button class="btn pink menuCard" id="mInstall" style="display:none">
+          <span class="mTitle">📲 앱으로 설치</span>
+          <span class="mSub">PWA 홈 화면 추가</span>
+        </button>
+      </div>
+    </div>
   </div>
+
   <div style="flex:1 1 0"></div>
-  <div class="sub">좌우 드래그 = 이동 · 아래로 스와이프 = 즉시 낙하 · 보드 탭 = 회전</div>
+  <div class="sub menuHint">📱 드래그 이동 · 스와이프 드롭 · 탭 회전<br>🖥 A/D·방향키 이동 · Space 드롭 · W/Z 회전 · C 홀드</div>
 </div>
 
 <!-- 일시정지 -->

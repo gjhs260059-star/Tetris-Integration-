@@ -805,3 +805,47 @@ body.bg-screen .puyoPage { background: transparent; }
   background: linear-gradient(90deg, #ff4d6d, #ffd60a, #00f5ff);
   transition: width 80ms linear;
 }
+
+/* v6.0.0 3-Tab Start Screen */
+.menuLogoRow { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin-bottom: 4px; }
+#pgMenu .title { font-size: 38px; }
+.menuShell { width: min(440px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.menuTabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  background: rgba(10, 11, 18, 0.8); padding: 4px; border-radius: 13px;
+  border: 1px solid rgba(230, 230, 255, 0.1);
+}
+.menuTabBtn {
+  border: 0; background: transparent; color: var(--dim);
+  padding: 10px 6px; border-radius: 9px; font-size: 13px; font-weight: 800;
+  cursor: pointer; touch-action: manipulation; transition: all 140ms ease;
+}
+.menuTabBtn.on {
+  background: var(--btn); color: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 245, 255, 0.22);
+}
+.menuPane { display: none; flex-direction: column; gap: 9px; }
+.menuPane.on { display: flex; }
+.menuGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn.menuHero, .btn.menuCard {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  text-align: left; border: 1px solid rgba(230, 230, 255, 0.09);
+}
+.btn.menuHero {
+  min-height: 68px; padding: 12px 14px;
+  background: linear-gradient(145deg, rgba(0, 245, 255, 0.13), var(--btn));
+  border-color: rgba(0, 245, 255, 0.35);
+}
+.btn.menuHero.pink {
+  background: linear-gradient(145deg, rgba(255, 46, 151, 0.14), var(--btn));
+  border-color: rgba(255, 46, 151, 0.35);
+}
+.btn.menuCard { min-height: 56px; padding: 9px 11px; }
+.btn.menuCard.puyo { border-color: rgba(56, 255, 140, 0.3); }
+.btn.menuCard.puyo .mTitle { color: #38ff8c; }
+.btn.menuCard.mix { border-color: rgba(199, 125, 255, 0.34); }
+.btn.menuCard.mix .mTitle { color: #c77dff; }
+.btn .mTitle { font-size: 14px; font-weight: 800; line-height: 1.25; }
+.btn.menuHero .mTitle { font-size: 16px; }
+.btn .mSub { font-size: 11px; font-weight: 500; color: var(--dim); margin-top: 2px; line-height: 1.25; }
+.menuHint { line-height: 1.5; margin-top: 12px; }

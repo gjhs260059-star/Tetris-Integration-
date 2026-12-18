@@ -945,12 +945,19 @@
     if (id === "pgView" || id === "pgSettings" || id === "pgMenu") el[id].scrollTop = 0;
   }
 
+  function setBtnTitle(btnEl, text) {
+    if (!btnEl) return;
+    var t = btnEl.querySelector && btnEl.querySelector(".mTitle");
+    if (t) t.textContent = text;
+    else btnEl.textContent = text;
+  }
+
   function refreshMenu() {
-    el.mClassic.textContent = "일반 모드" + (gameInProgress("classic") ? " (이어하기)" : "");
-    el.mSprint.textContent = "스프린트 모드 (40줄)" + (gameInProgress("sprint") ? " (이어하기)" : "");
-    if (el.mCheese) el.mCheese.textContent = "🧀 치즈 레이스 (18줄)" + (gameInProgress("cheese") ? " (이어하기)" : "");
-    if (el.mUltra) el.mUltra.textContent = "⏱ 2분 울트라" + (gameInProgress("ultra") ? " (이어하기)" : "");
-    el.mLevel.textContent = "레벨업 모드: " + (settings.level_mode ? "ON" : "OFF");
+    setBtnTitle(el.mClassic, "일반 모드" + (gameInProgress("classic") ? " (이어하기)" : ""));
+    setBtnTitle(el.mSprint, "스프린트 (40줄)" + (gameInProgress("sprint") ? " (이어하기)" : ""));
+    setBtnTitle(el.mCheese, "🧀 치즈 (18줄)" + (gameInProgress("cheese") ? " (이어하기)" : ""));
+    setBtnTitle(el.mUltra, "⏱ 2분 울트라" + (gameInProgress("ultra") ? " (이어하기)" : ""));
+    setBtnTitle(el.mLevel, "레벨업 모드: " + (settings.level_mode ? "ON" : "OFF"));
     el.menuSub.textContent = "v" + NT.VERSION + " · " + (settings.level_mode
       ? "레벨업 모드: 줄을 지울수록 빨라져요." : "클래식 모드: 속도 고정.");
     var best = sprint.best_ms();
@@ -1269,6 +1276,24 @@
     if (el.mPuyo) el.mPuyo.addEventListener("click", function () { if (NT.PuyoUI) NT.PuyoUI.startSingle(); });
     if (el.mSwap) el.mSwap.addEventListener("click", function () { if (NT.SwapUI) NT.SwapUI.startSingle(); });
     if (el.mFusion) el.mFusion.addEventListener("click", function () { if (NT.FusionUI) NT.FusionUI.startSingle(); });
+    var menuTabsEl = doc.getElementById("menuTabs");
+    if (menuTabsEl) {
+      var tabBtns = menuTabsEl.querySelectorAll(".menuTabBtn");
+      tabBtns.forEach(function (tb) {
+        tb.addEventListener("click", function () {
+          var target = tb.getAttribute("data-tab");
+          tabBtns.forEach(function (x) {
+            var active = x === tb;
+            x.classList.toggle("on", active);
+            x.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          ["tabVs", "tabSolo", "tabMore"].forEach(function (pid) {
+            var p = doc.getElementById(pid);
+            if (p) p.classList.toggle("on", pid === target);
+          });
+        });
+      });
+    }
     el.mLevel.addEventListener("click", function () { setLevelMode(!settings.level_mode); });
     el.mStats.addEventListener("click", function () { openStats("classic"); });
     el.mAch.addEventListener("click", openAchievements);
