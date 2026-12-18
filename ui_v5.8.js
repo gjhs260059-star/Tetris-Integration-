@@ -1470,8 +1470,8 @@
     get screen() { return screen; },
     get lastSummary() { return lastSummary; },
     get lastRank() { return lastRank; },
-    helpers: { mix: mix, lighten: lighten, darken: darken, drawCell: drawCell, drawGrid: drawGrid,
-               drawBoardCore: drawBoardCore, drawGauge: drawGauge, drawMini: drawMini, FONT: FONT },
+    helpers: { mix: mix, lighten: lighten, darken: darken, drawCell: R.drawCell, drawGrid: R.drawGrid,
+               drawBoardCore: R.drawBoardCore, drawGauge: R.drawGauge, drawMini: R.drawMini, FONT: R.FONT },
     get dpr() { return dpr; }
   };
 

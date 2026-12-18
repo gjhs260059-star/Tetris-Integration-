@@ -56,56 +56,56 @@
 
   function drawGameOver(g) {
     var c = _cell(), w = W * c, h = H * c, core = runner.core;
-    g.fillStyle = th.C_BG;
+    g.fillStyle = _th().C_BG;
     g.fillRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
-    g.strokeStyle = th.C_PINK;
+    g.strokeStyle = _th().C_PINK;
     g.lineWidth = 2;
     g.strokeRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
     if (runner.mode === "multi") {
       var mr = runner.match_result || null;
       var won = !!(mr && mr.won);
-      text(g, won ? "VICTORY!" : "ELIMINATED", w / 2, h * 0.34, won ? th.C_CYAN : th.C_PINK, c * 0.65);
-      text(g, mr && mr.text ? mr.text : "결과 대기 중...", w / 2, h * 0.47, th.C_TEXT, c * 0.6);
-      text(g, "LINES " + core.lines + "   ATK " + core.stats.attack, w / 2, h * 0.58, th.C_TEXT, c * 0.42, false);
+      text(g, won ? "VICTORY!" : "ELIMINATED", w / 2, h * 0.34, won ? _th().C_CYAN : _th().C_PINK, c * 0.65);
+      text(g, mr && mr.text ? mr.text : "결과 대기 중...", w / 2, h * 0.47, _th().C_TEXT, c * 0.6);
+      text(g, "LINES " + core.lines + "   ATK " + core.stats.attack, w / 2, h * 0.58, _th().C_TEXT, c * 0.42, false);
       return;
     }
     if (runner.mode === "sprint") {
       var done = core.finished;
-      text(g, done ? "SPRINT CLEAR!" : "FAILED", w / 2, h * 0.32, done ? th.C_CYAN : th.C_PINK, c * 0.65);
+      text(g, done ? "SPRINT CLEAR!" : "FAILED", w / 2, h * 0.32, done ? _th().C_CYAN : _th().C_PINK, c * 0.65);
       var t = lastSummary ? lastSummary.time_ms : runner.ms();
       text(g, done ? NT.fmtTime(t) : Math.min(core.lines, SPRINT_LINES) + " / " + SPRINT_LINES,
-           w / 2, h * 0.43, th.C_TEXT, c * 0.8);
-      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
+           w / 2, h * 0.43, _th().C_TEXT, c * 0.8);
+      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, _th().C_TEXT, c * 0.42, false);
       var best = sprint.best_ms();
-      text(g, best ? "BEST " + NT.fmtTime(best) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
+      text(g, best ? "BEST " + NT.fmtTime(best) : "BEST --", w / 2, h * 0.64, _th().C_PINK, c * 0.42);
       return;
     }
     if (runner.mode === "cheese") {
       var cdone = core.finished;
-      text(g, cdone ? "CHEESE CLEAR!" : "CHEESE FAILED", w / 2, h * 0.32, cdone ? th.C_CYAN : th.C_PINK, c * 0.65);
+      text(g, cdone ? "CHEESE CLEAR!" : "CHEESE FAILED", w / 2, h * 0.32, cdone ? _th().C_CYAN : _th().C_PINK, c * 0.65);
       var ct = lastSummary ? lastSummary.time_ms : runner.ms();
       text(g, cdone ? NT.fmtTime(ct) : "🧀 " + core.cheese_cleared + " / " + (NT.CHEESE_LINES || 18),
-           w / 2, h * 0.43, th.C_TEXT, c * 0.78);
-      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
+           w / 2, h * 0.43, _th().C_TEXT, c * 0.78);
+      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, _th().C_TEXT, c * 0.42, false);
       var cbest = stats.totals("cheese").best_time_ms;
-      text(g, cbest ? "BEST " + NT.fmtTime(cbest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
+      text(g, cbest ? "BEST " + NT.fmtTime(cbest) : "BEST --", w / 2, h * 0.64, _th().C_PINK, c * 0.42);
       return;
     }
     if (runner.mode === "ultra") {
       var udone = core.finished;
-      text(g, udone ? "ULTRA FINISH!" : "ULTRA OVER", w / 2, h * 0.32, udone ? th.C_CYAN : th.C_PINK, c * 0.65);
-      text(g, num(core.score), w / 2, h * 0.43, th.C_TEXT, c * 0.8);
-      text(g, "LINES " + core.lines, w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
+      text(g, udone ? "ULTRA FINISH!" : "ULTRA OVER", w / 2, h * 0.32, udone ? _th().C_CYAN : _th().C_PINK, c * 0.65);
+      text(g, num(core.score), w / 2, h * 0.43, _th().C_TEXT, c * 0.8);
+      text(g, "LINES " + core.lines, w / 2, h * 0.55, _th().C_TEXT, c * 0.42, false);
       var ubest = stats.totals("ultra").best_score || 0;
-      text(g, ubest ? "BEST " + num(ubest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
+      text(g, ubest ? "BEST " + num(ubest) : "BEST --", w / 2, h * 0.64, _th().C_PINK, c * 0.42);
       return;
     }
-    text(g, "GAME OVER", w / 2, h * 0.30, th.C_PINK, c * 0.7);
-    text(g, "TOP 5", w / 2, h * 0.38, th.C_CYAN, c * 0.45);
+    text(g, "GAME OVER", w / 2, h * 0.30, _th().C_PINK, c * 0.7);
+    text(g, "TOP 5", w / 2, h * 0.38, _th().C_CYAN, c * 0.45);
     scores.scores.forEach(function (e, i) {
       var hit = i === lastRank;
       text(g, (i + 1) + ".  " + num(e.score), w / 2, h * (0.44 + 0.065 * i),
-           hit ? th.C_PINK : th.C_TEXT, c * 0.45, hit);
+           hit ? _th().C_PINK : _th().C_TEXT, c * 0.45, hit);
     });
   }
 
@@ -117,11 +117,11 @@
       g.fillStyle = "rgba(15,16,22,0.25)";
       g.fillRect(0, 0, W * c, H * c);
     } else {
-      g.fillStyle = th.C_BG;
+      g.fillStyle = _th().C_BG;
       g.fillRect(0, 0, W * c, H * c);
       if (bg) g.drawImage(bg, 0, 0, W * c, H * c);
     }
-    drawGrid(g, c, bg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
+    drawGrid(g, c, bg ? (_th().C_GRID_IMG || "#4A4F73") : _th().C_GRID);
     if (!core) return;
 
     for (var y = 0; y < H; y++) {
@@ -132,14 +132,14 @@
     }
 
     if (anim) {
-      g.fillStyle = anim[1] % 2 ? "#FFFFFF" : th.C_CYAN;
+      g.fillStyle = anim[1] % 2 ? "#FFFFFF" : _th().C_CYAN;
       anim[0].forEach(function (ry) {
         for (var x = 0; x < W; x++) g.fillRect(x * c + 1, ry * c + 1, c - 2, c - 2);
       });
     }
 
     if (core.active && !core.game_over) {
-      var color = th.COLORS[core.piece_index];
+      var color = _th().COLORS[core.piece_index];
       var gy = core.ghost_y();
       var shape = core.shape, r, col;
       if (gy !== core.y && core.show_ghost) {
@@ -189,7 +189,7 @@
     if (spec.name && !runner.spec_over) label += "  ·  " + spec.name;
     g.fillStyle = "rgba(8,8,20,0.72)";
     g.fillRect(0, 0, w, c * 1.1);
-    text(g, label, w / 2, c * 0.55, runner.spec_dead ? th.C_PINK : th.C_CYAN, c * 0.48);
+    text(g, label, w / 2, c * 0.55, runner.spec_dead ? _th().C_PINK : _th().C_CYAN, c * 0.48);
   }
 
   function drawBoard() {
@@ -202,7 +202,7 @@
 
     // overlays
     if (ended()) { drawGameOver(g); return; }
-    var t = null, tcol = th.C_CYAN, size = 0.77;
+    var t = null, tcol = _th().C_CYAN, size = 0.77;
     if (runner.counting) { t = runner.count_text; size = 1.5; }
     else if (runner.paused) t = "PAUSED";
     else if (!runner.started) t = "READY";
@@ -211,7 +211,7 @@
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.lineWidth = 4;
-      g.strokeStyle = th.C_BG;
+      g.strokeStyle = _th().C_BG;
       g.strokeText(t, W * c / 2, H * c / 2);
       g.fillStyle = tcol;
       g.fillText(t, W * c / 2, H * c / 2);
@@ -220,7 +220,7 @@
 
   function drawMini(g, index, w, h, y0, bs, dim) {
     var shape = NT.TIGHT[index];
-    var color = dim ? "#444455" : th.COLORS[index];
+    var color = dim ? "#444455" : _th().COLORS[index];
     var ox = Math.floor((w - shape[0].length * bs) / 2);
     var oy = y0 + Math.floor((h - shape.length * bs) / 2);
     for (var r = 0; r < shape.length; r++) for (var c = 0; c < shape[r].length; c++) {
@@ -280,15 +280,15 @@
 
   /** paint the watched player's board (spec.data) into g at _cell() size c (side panel or main board) */
   function paintSpec(g, c, fontPx) {
-    g.fillStyle = th.C_BG;
+    g.fillStyle = _th().C_BG;
     g.fillRect(0, 0, W * c, H * c);
     var d = spec.data;
     var hasOppBg = !!(settings.bg_opts && settings.bg_opts.show_opp_bg &&
                       spec.bgImg && spec.bgImg.complete && spec.bgImg.naturalWidth > 0);
     if (!d) {
       if (hasOppBg) g.drawImage(spec.bgImg, 0, 0, W * c, H * c);
-      drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
-      g.fillStyle = th.C_CYAN;
+      drawGrid(g, c, hasOppBg ? (_th().C_GRID_IMG || "#4A4F73") : _th().C_GRID);
+      g.fillStyle = _th().C_CYAN;
       g.font = "bold " + Math.round(fontPx) + "px " + getComputedStyle(doc.body).fontFamily;
       g.textAlign = "center";
       g.textBaseline = "middle";
@@ -301,7 +301,7 @@
       var ox = Math.floor((W * c - PW * pc) / 2), oy = Math.floor((H * c - PH * pc) / 2);
       var PCOL = [null, "#FF3B5C", "#29D4FF", "#38E54D", "#FFD93D", "#9AA3B2"];
       if (hasOppBg) g.drawImage(spec.bgImg, ox, oy, PW * pc, PH * pc);
-      g.strokeStyle = hasOppBg ? (th.C_GRID_IMG || th.C_GRID) : th.C_GRID;
+      g.strokeStyle = hasOppBg ? (_th().C_GRID_IMG || _th().C_GRID) : _th().C_GRID;
       g.lineWidth = 1;
       for (var gx = 0; gx <= PW; gx++) { g.beginPath(); g.moveTo(ox + gx * pc, oy); g.lineTo(ox + gx * pc, oy + PH * pc); g.stroke(); }
       for (var gy = 0; gy <= PH; gy++) { g.beginPath(); g.moveTo(ox, oy + gy * pc); g.lineTo(ox + PW * pc, oy + gy * pc); g.stroke(); }
@@ -336,7 +336,7 @@
       return;
     }
     if (hasOppBg) g.drawImage(spec.bgImg, 0, 0, W * c, H * c);
-    drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
+    drawGrid(g, c, hasOppBg ? (_th().C_GRID_IMG || "#4A4F73") : _th().C_GRID);
     for (var i = 0; i < d.b.length; i++) {
       var v = d.b.charCodeAt(i) - 48;
       if (v) {
@@ -351,7 +351,7 @@
         var yy = d.y + r;
         if (shape[r][col] && yy >= 0) {
           var xx = d.x + col;
-          drawCell(g, xx * c + 1, yy * c + 1, (xx + 1) * c - 1, (yy + 1) * c - 1, th.COLORS[d.pi]);
+          drawCell(g, xx * c + 1, yy * c + 1, (xx + 1) * c - 1, (yy + 1) * c - 1, _th().COLORS[d.pi]);
         }
       }
     }
@@ -373,7 +373,8 @@
       drawPreviews: drawPreviews,
       fxFrame: fxFrame,
       drawSpec: drawSpec,
-      paintSpec: paintSpec
+      paintSpec: paintSpec,
+      FONT: FONT
     };
   };
 })(typeof window !== "undefined" ? window : globalThis);

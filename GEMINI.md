@@ -37,3 +37,15 @@ node test_net_v5.8.js
 node test_crossplay.js
 ```
 실제 브라우저 렌더링, 터치 조작감, Web Audio, OS 알림, 실브로커(`broker.hivemq.com`) 네트워크는 자동화 통과와 분리해 **검증 불가(실행 테스트 필요)**로 표기합니다.
+
+## 4. 버전업 체크리스트 (`MAJOR.MINOR.PATCH`)
+- **기준**:
+  - `PATCH (.x)`: 버그 수정·미세 조정·UI 보강 (`verOk`는 `MAJOR.MINOR` 일치 기준이므로 멀티 호환 유지).
+  - `MINOR (x.N.0)`: 새 모드·큰 기능 추가 (멀티 `verOk` 기준 변경 → 구버전 매칭 분리).
+  - `MAJOR (N.0.0)`: 아키텍처·플랫폼 전환급 대개편.
+- **버전 상향 시 필수 동기화**:
+  1. 코드 버전 상수: `core_v5.8.js`(`NT.VERSION`, `NT.CORE_VERSION`), `puyo_core_v5.9.js`, `mqtt_client_v5.11.js`(`VERSION`), `ui_v5.8.js`
+  2. 화면·매니페스트: `tetris_mobile_v5.8.html`(`<title>`, `menuSub`, `#ver`, `style_v5.8.css?v=<버전>`), `index.html`, `manifest.json`
+  3. 캐시 무효화: `sw.js` `CACHE_NAME`을 `neontetris-mobile-v<버전>`으로 갱신 (CSS 쿼리 파라미터도 함께 변경)
+  4. 패치노트: `ui_pages_v5.8.js`의 `WEB_PATCH_NOTES` 최상단에 추가 (`patchnotes_v5.10.js`는 동결 유지)
+  5. 문서·테스트: `README.md`, `GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, `test_core_v5.8.js`, `test_net_v5.8.js`, `test_crossplay.js`, `tests/test_phase3_mqtt_split.test.js`

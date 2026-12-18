@@ -12,3 +12,5 @@ Read `GEMINI.md` in the repository root before making any changes. All AI coding
    - `node --test tests/*.test.js`
    - `node test_core_v5.8.js`
    - `node test_net_v5.8.js`
+
+7. **Follow the versioning checklist in `GEMINI.md` section 4** (`MAJOR.MINOR.PATCH`, `verOk` compatibility, `style_v5.8.css?v=<ver>`, `sw.js` `CACHE_NAME`, and `WEB_PATCH_NOTES`).
