@@ -504,6 +504,8 @@
     getDpr: function () { return dpr; },
     getTh: function () { return th; },
     getRunner: function () { return runner; },
+    getLastSummary: function () { return lastSummary; },
+    getLastRank: function () { return lastRank; },
     getBgCanvas: function () { return bgCanvas; },
     getFxShown: function () { return fxShown; },
     setFxShown: function (v) { fxShown = v; },
@@ -521,6 +523,7 @@
   function drawPreviews() { return R.drawPreviews(); }
   function fxFrame(t) { return R.fxFrame(t); }
   function drawSpec() { return R.drawSpec(); }
+  function spectating() { return !!(runner && runner.spectating); }
 
   function updateTimeLabel() {
     if (!runner) return;
@@ -1395,7 +1398,7 @@
   }
 
   NT.UI = {
-    version: "6.1.1",
+    version: "6.1.2",
     notifyMatchStart: function (msg) { return matchNotifier.notify(msg); },
     requestOsNotify: function (cb) {
       if (!global.Notification) { if (cb) cb("unsupported"); return; }

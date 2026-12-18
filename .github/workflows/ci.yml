@@ -1,0 +1,74 @@
+name: NEON TETRIS v6.0.0 CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JS syntax check
+        run: |
+          for f in *.js tests/*.js; do
+            [ -f "$f" ] || continue
+            node --check "$f"
+          done
+
+      - name: Static SW / HTML / Clean Architecture / Legacy SHA-256 check
+        run: |
+          python3 - << 'EOF'
+          import json, re, os, hashlib, sys
+
+          # 1. SW <-> HTML sync
+          sw = open('sw.js', encoding='utf-8').read()
+          pm = re.search(r"PRECACHE_URLS\s*=\s*\[(.*?)\];", sw, re.S)
+          precache = re.findall(r"['\"]([^'\"]+)['\"]", pm.group(1))
+          missing_pre = [u for u in precache if u.lstrip('./') and not u.endswith('/') and not os.path.exists(u.lstrip('./'))]
+          html = open('tetris_mobile_v5.8.html', encoding='utf-8').read()
+          scripts = [s.split('?')[0] for s in re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', html)]
+          not_in_pre = [s for s in scripts if not s.startswith('http') and s not in precache and ('./' + s.lstrip('./')) not in precache]
+          if missing_pre or not_in_pre:
+              print("SW/HTML sync failed:", missing_pre, not_in_pre)
+              sys.exit(1)
+
+          # 2. Clean Architecture boundary
+          def strip_comments(c):
+              return re.sub(r'//.*', '', re.sub(r'/\*.*?\*/', '', c, flags=re.S))
+          domain_files = [
+              'core_v5.8.js', 'ai_tetris_v5.11.js', 'runner_v5.11.js',
+              'multi_rules_v5.11.js', 'ui_layout_v5.11.js',
+              'swap_core_v5.12.js', 'fusion_core_v5.12.js'
+          ]
+          forbidden = ['document.', 'window.', 'localStorage', 'sessionStorage', 'fetch(', 'WebSocket', 'MQTT']
+          for df in domain_files:
+              hits = [t for t in forbidden if t in strip_comments(open(df, encoding='utf-8').read())]
+              if hits:
+                  print(f"Architecture violation in {df}: {hits}")
+                  sys.exit(1)
+
+          # 3. Legacy Python SHA-256
+          v = json.load(open('version.json', encoding='utf-8'))
+          for item in v.get('files', []):
+              fn, exp = item.get('name'), item.get('sha256')
+              if fn and exp and os.path.exists(fn):
+                  act = hashlib.sha256(open(fn, 'rb').read()).hexdigest()
+                  if act.lower() != exp.lower():
+                      print(f"Frozen legacy file modified: {fn}")
+                      sys.exit(1)
+          print("ALL STATIC CHECKS PASSED")
+          EOF
+
+      - name: Run unit, core, and network tests
+        run: |
+          node --test tests/*.test.js
+          node test_core_v5.8.js
+          node test_net_v5.8.js

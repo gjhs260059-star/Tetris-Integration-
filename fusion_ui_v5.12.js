@@ -232,6 +232,7 @@
       var k = (e.key || "").toLowerCase();
       if (k === "escape") {
         e.preventDefault();
+        if (isVersus && vsHooks.onLeave) { vsHooks.onLeave(); return; }
         close();
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
         return;
@@ -239,7 +240,7 @@
       if (k === "p" && !isVersus) { e.preventDefault(); togglePause(); return; }
       if (k === "r" && !isVersus) { e.preventDefault(); restart(); return; }
       if (phase === "over") {
-        if (k === " " || k === "enter") { e.preventDefault(); restart(); }
+        if (!isVersus && (k === " " || k === "enter")) { e.preventDefault(); restart(); }
         return;
       }
       if (phase !== "play") return;
@@ -509,7 +510,13 @@
       setStatus("⚠️ " + from + " 에게 " + n + "줄 공격 받음!");
     }
     function setStatus(text) { if (el.fusionStatus) el.fusionStatus.textContent = text || ""; }
-    function setTargetLabel(text) { if (el.fusionTargetBtn) el.fusionTargetBtn.innerHTML = "🎯 " + (text || "무작위") + "<small>공격 대상</small>"; }
+    function setTargetLabel(text) {
+      if (!el.fusionTargetBtn) return;
+      el.fusionTargetBtn.textContent = "🎯 " + (text || "무작위");
+      var sm = doc.createElement("small");
+      sm.textContent = "공격 대상";
+      el.fusionTargetBtn.appendChild(sm);
+    }
     function stopForResult(text) { phase = "over"; setBanner(text || "대전 종료", "", "#ffd60a", 4000); }
 
     function close() {

@@ -667,6 +667,21 @@
 
     var WEB_PATCH_NOTES = [
       {
+        version: "6.1.2",
+        date: "2026-12-18",
+        title: "게임 보드 블록 미표시(ReferenceError) 수정",
+        sections: [
+          {
+            name: "수정",
+            items: [
+              "ui_renderer_v5.11.js 내부 미정의 전역 참조(runner · lastSummary · lastRank)를 _runner() / _lastSummary() / _lastRank() 접근자로 수정하고 bg === \"_screen()\" 오타를 \"screen\"으로 복구",
+              "ui_v5.8.js에서 누락된 spectating() 헬퍼를 추가해 게임 시작 시 updateLabels() ReferenceError 해결",
+              "전체 JS·CSS 캐시 버스팅 쿼리(?v=6.1.2) 및 sw.js 캐시명 neontetris-mobile-v6.1.2 갱신"
+            ]
+          }
+        ]
+      },
+      {
         version: "6.1.1",
         date: "2026-12-18",
         title: "부팅 ReferenceError 수정 · 전체 스크립트 캐시 버스팅",

@@ -22,6 +22,8 @@
     function _dpr() { return env.getDpr(); }
     function _th() { return env.getTh(); }
     function _runner() { return env.getRunner(); }
+    function _lastSummary() { return env.getLastSummary ? env.getLastSummary() : null; }
+    function _lastRank() { return env.getLastRank ? env.getLastRank() : -1; }
     function _bgCanvas() { return env.getBgCanvas(); }
     function _fxShown() { return env.getFxShown(); }
     function _setFxShown(v) { env.setFxShown(v); }
@@ -55,24 +57,24 @@
   }
 
   function drawGameOver(g) {
-    var c = _cell(), w = W * c, h = H * c, core = runner.core;
+    var c = _cell(), w = W * c, h = H * c, core = _runner().core;
     g.fillStyle = _th().C_BG;
     g.fillRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
     g.strokeStyle = _th().C_PINK;
     g.lineWidth = 2;
     g.strokeRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
-    if (runner.mode === "multi") {
-      var mr = runner.match_result || null;
+    if (_runner().mode === "multi") {
+      var mr = _runner().match_result || null;
       var won = !!(mr && mr.won);
       text(g, won ? "VICTORY!" : "ELIMINATED", w / 2, h * 0.34, won ? _th().C_CYAN : _th().C_PINK, c * 0.65);
       text(g, mr && mr.text ? mr.text : "결과 대기 중...", w / 2, h * 0.47, _th().C_TEXT, c * 0.6);
       text(g, "LINES " + core.lines + "   ATK " + core.stats.attack, w / 2, h * 0.58, _th().C_TEXT, c * 0.42, false);
       return;
     }
-    if (runner.mode === "sprint") {
+    if (_runner().mode === "sprint") {
       var done = core.finished;
       text(g, done ? "SPRINT CLEAR!" : "FAILED", w / 2, h * 0.32, done ? _th().C_CYAN : _th().C_PINK, c * 0.65);
-      var t = lastSummary ? lastSummary.time_ms : runner.ms();
+      var t = _lastSummary() ? _lastSummary().time_ms : _runner().ms();
       text(g, done ? NT.fmtTime(t) : Math.min(core.lines, SPRINT_LINES) + " / " + SPRINT_LINES,
            w / 2, h * 0.43, _th().C_TEXT, c * 0.8);
       text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, _th().C_TEXT, c * 0.42, false);
@@ -80,10 +82,10 @@
       text(g, best ? "BEST " + NT.fmtTime(best) : "BEST --", w / 2, h * 0.64, _th().C_PINK, c * 0.42);
       return;
     }
-    if (runner.mode === "cheese") {
+    if (_runner().mode === "cheese") {
       var cdone = core.finished;
       text(g, cdone ? "CHEESE CLEAR!" : "CHEESE FAILED", w / 2, h * 0.32, cdone ? _th().C_CYAN : _th().C_PINK, c * 0.65);
-      var ct = lastSummary ? lastSummary.time_ms : runner.ms();
+      var ct = _lastSummary() ? _lastSummary().time_ms : _runner().ms();
       text(g, cdone ? NT.fmtTime(ct) : "🧀 " + core.cheese_cleared + " / " + (NT.CHEESE_LINES || 18),
            w / 2, h * 0.43, _th().C_TEXT, c * 0.78);
       text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, _th().C_TEXT, c * 0.42, false);
@@ -91,7 +93,7 @@
       text(g, cbest ? "BEST " + NT.fmtTime(cbest) : "BEST --", w / 2, h * 0.64, _th().C_PINK, c * 0.42);
       return;
     }
-    if (runner.mode === "ultra") {
+    if (_runner().mode === "ultra") {
       var udone = core.finished;
       text(g, udone ? "ULTRA FINISH!" : "ULTRA OVER", w / 2, h * 0.32, udone ? _th().C_CYAN : _th().C_PINK, c * 0.65);
       text(g, num(core.score), w / 2, h * 0.43, _th().C_TEXT, c * 0.8);
@@ -103,7 +105,7 @@
     text(g, "GAME OVER", w / 2, h * 0.30, _th().C_PINK, c * 0.7);
     text(g, "TOP 5", w / 2, h * 0.38, _th().C_CYAN, c * 0.45);
     scores.scores.forEach(function (e, i) {
-      var hit = i === lastRank;
+      var hit = i === _lastRank();
       text(g, (i + 1) + ".  " + num(e.score), w / 2, h * (0.44 + 0.065 * i),
            hit ? _th().C_PINK : _th().C_TEXT, c * 0.45, hit);
     });
@@ -112,7 +114,7 @@
   /** draw_board: background / grid / stack / line-clear flash / ghost / piece.
    *  The live game and the replay (replay_v5.4.js) share it. anim = [rows, step] or null */
   function drawBoardCore(g, core, c, anim, bg) {
-    if (bg === "_screen()") {
+    if (bg === "screen") {
       g.clearRect(0, 0, W * c, H * c);
       g.fillStyle = "rgba(15,16,22,0.25)";
       g.fillRect(0, 0, W * c, H * c);
@@ -181,31 +183,31 @@
 
   /** spectator (joined mid-game, or a Puyo player knocked out): tetris.py draw_spectate —
    *  the main board shows the watched player's board, never the GAME OVER / ELIMINATED card */
-  function spectating() { return !!(_runner() && runner.spectating); }
+  function spectating() { return !!(_runner() && _runner().spectating); }
   function drawSpectateMain(g) {
     var c = _cell(), w = W * c;
     paintSpec(g, c, c * 0.6);
-    var label = runner.spec_title || "👁 관전 중";
-    if (spec.name && !runner.spec_over) label += "  ·  " + spec.name;
+    var label = _runner().spec_title || "👁 관전 중";
+    if (spec.name && !_runner().spec_over) label += "  ·  " + spec.name;
     g.fillStyle = "rgba(8,8,20,0.72)";
     g.fillRect(0, 0, w, c * 1.1);
-    text(g, label, w / 2, c * 0.55, runner.spec_dead ? _th().C_PINK : _th().C_CYAN, c * 0.48);
+    text(g, label, w / 2, c * 0.55, _runner().spec_dead ? _th().C_PINK : _th().C_CYAN, c * 0.48);
   }
 
   function drawBoard() {
-    var g = ctx, c = _cell(), core = _runner() ? runner.core : null;
+    var g = ctx, c = _cell(), core = _runner() ? _runner().core : null;
     g.setTransform(_dpr(), 0, 0, _dpr(), 0, 0);
     if (spectating()) { drawSpectateMain(g); return; }
-    drawBoardCore(g, core, c, _runner() && runner.animating ? [runner.clearing, runner.anim_step] : null, _bgCanvas());
+    drawBoardCore(g, core, c, _runner() && _runner().animating ? [_runner().clearing, _runner().anim_step] : null, _bgCanvas());
     if (!core) return;
     drawGauge(g, core, c);
 
     // overlays
     if (ended()) { drawGameOver(g); return; }
     var t = null, tcol = _th().C_CYAN, size = 0.77;
-    if (runner.counting) { t = runner.count_text; size = 1.5; }
-    else if (runner.paused) t = "PAUSED";
-    else if (!runner.started) t = "READY";
+    if (_runner().counting) { t = _runner().count_text; size = 1.5; }
+    else if (_runner().paused) t = "PAUSED";
+    else if (!_runner().started) t = "READY";
     if (t) {
       g.font = "bold " + Math.floor(c * size) + "px Arial, sans-serif";
       g.textAlign = "center";
@@ -232,7 +234,7 @@
   }
 
   function drawPreviews() {
-    var core = _runner() ? runner.core : null;
+    var core = _runner() ? _runner().core : null;
     var nw = el.nextCv.width / _dpr(), nh = el.nextCv.height / _dpr();
     nctx.setTransform(_dpr(), 0, 0, _dpr(), 0, 0);
     nctx.clearRect(0, 0, nw, nh);

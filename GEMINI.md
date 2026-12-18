@@ -1,4 +1,4 @@
-# NEON TETRIS v6.1.1 — AI Collaboration, Clean Architecture & PWA Rules
+# NEON TETRIS v6.1.2 — AI Collaboration, Clean Architecture & PWA Rules
 
 > **단일 코드베이스 원칙**: PC Python 런처(`tetris.py`, `tetris_net.py`, `puyo.py`, `patchnotes.py`, `launcher.py`, `version.json`, `pc.html`)는 **레거시 아카이브로 동결**합니다. 모든 신규 기능·버그 수정·배포는 **Web/PWA (`index.html` → `tetris_mobile_v5.8.html` + `sw.js`)** 기준으로만 진행합니다.
 

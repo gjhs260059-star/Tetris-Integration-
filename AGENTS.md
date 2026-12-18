@@ -1,4 +1,4 @@
-# AGENTS.md — NEON TETRIS v6.1.1 AI Guardrails
+# AGENTS.md — NEON TETRIS v6.1.2 AI Guardrails
 
 Read `GEMINI.md` in the repository root before making any changes. All AI coding agents (Codex, Cursor, Copilot, Claude, Gemini, etc.) MUST follow these hard rules:
 

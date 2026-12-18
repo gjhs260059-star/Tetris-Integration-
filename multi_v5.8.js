@@ -1106,14 +1106,16 @@
   function openPuyoResults(ev) {
     var ranking = ev.ranking || [];
     var win = ev.winner === me();
-    var body = UI.openView("results", win ? "PUYO VICTORY!" : "PUYO RESULT", "← 메뉴", function () { UI.goMenu(); });
+    var mName = st.myKind === "s" ? "SWAP" : st.myKind === "f" ? "FUSION" : "PUYO";
+    var mRecordTitle = st.myKind === "s" ? "내 스왑 기록" : st.myKind === "f" ? "내 퓨전 기록" : "내 뿌요 기록";
+    var body = UI.openView("results", win ? (mName + " VICTORY!") : (mName + " RESULT"), "← 메뉴", function () { UI.goMenu(); });
     body.classList.add("mp");
     mk("div", "huge " + (win ? "cyan" : "pink"), win ? "🏆 승리!" : ("우승: " + (ev.winner || "-")), body);
     if (ev.seriesMsg) mk("div", "note", ev.seriesMsg.trim().replace(/^\(|\)$/g, ""), body);
     var pos = ranking.indexOf(me());
     var ps = st.puyoLastStats || { score: 0, max_chain: 0, cleared_puyos: 0 };
     var inner = mk("div", "vinner", null, body);
-    section(inner, "내 뿌요 기록");
+    section(inner, mRecordTitle);
     var kv = mk("div", "kv", null, inner);
     [
       ["내 순위", pos >= 0 ? ((pos + 1) + "위 / " + ranking.length + "명") : "-"],
@@ -1125,7 +1127,8 @@
       section(inner, "최종 순위");
       var rk = mk("div", "kv", null, inner);
       ranking.slice(0, 10).forEach(function (n, i) {
-        var tag = st.matchKinds[n] === "p" ? " [🟢뿌요]" : " [🧱테트리스]";
+        var mkd = st.matchKinds[n];
+        var tag = mkd === "p" ? " [🟢뿌요]" : mkd === "s" ? " [🔄스왑]" : mkd === "f" ? " [🧬퓨전]" : " [🧱테트리스]";
         mk("span", "k", (i + 1) + "위", rk);
         mk("span", "v", n + tag + (n === me() ? " (나)" : ""), rk);
       });
@@ -1591,7 +1594,7 @@
       return;
     }
     hideSpecStage();
-    if (st.myKind === "p" && !st.spectator) {
+    if ((st.myKind === "p" || st.myKind === "s" || st.myKind === "f") && !st.spectator) {
       var altEnd = activeAltUI() || (NT.PuyoUI && NT.PuyoUI.active() ? NT.PuyoUI : null);
       if (altEnd) {
         if (altEnd.lastStats) st.puyoLastStats = altEnd.lastStats();
