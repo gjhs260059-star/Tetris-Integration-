@@ -56,8 +56,8 @@ test("Phase 3: mqtt_client_v5.11.js loads standalone without NetworkManager or D
   // Basic pure checks
   assert.equal(NT.NET_UTIL.hashPw("1234").length, 24);
   assert.equal(NT.NetUtil.cleanCode("ab-12!cd"), "AB12CD");
-  assert.equal(NT.NET_UTIL.verOk("6.0.9"), true);
-  assert.equal(NT.NET_UTIL.verOk("6.1.0"), false);
+  assert.equal(NT.NET_UTIL.verOk("6.1.9"), true);
+  assert.equal(NT.NET_UTIL.verOk("6.2.0"), false);
 });
 
 test("Phase 3: net_v5.8.js exports NetworkManager and depends on mqtt_client_v5.11.js", () => {

@@ -15,6 +15,8 @@
     var root = null;
     var el = {};
     var isOpen = false;
+    var isVersus = false;
+    var vsHooks = {};
     var phase = "idle"; // idle | play | pause | over
     var swap = null;
     var rafId = 0;
@@ -88,10 +90,13 @@
               '<button class="mbtn" id="swapHardBtn">⤓<small>드롭</small></button>' +
               '<button class="mbtn pink" id="swapPauseBtn">Ⅱ<small>일시정지</small></button>' +
               '<button class="mbtn" id="swapRestartBtn">↻<small>재시작</small></button>' +
+              '<button class="mbtn target" id="swapTargetBtn" style="display:none">🎯 무작위<small>공격 대상</small></button>' +
+              '<button class="mbtn surrender" id="swapSurrenderBtn" style="display:none">🏳 서렌<small>항복</small></button>' +
               '<button class="mbtn pink puyoMenuBtn" id="swapMenuBtn">☰ 메뉴</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div id="swapStatus" style="text-align:center;font-size:12px;color:#00f5ff;min-height:16px;padding:2px 8px"></div>' +
         '<div id="swapControls">' +
           '<button class="bigbtn" id="swapLeft" aria-label="왼쪽">◀</button>' +
           '<button class="bigbtn" id="swapSoft" aria-label="아래">▼</button>' +
@@ -105,7 +110,7 @@
         "swapStandbyBox", "swapStandbyLabel", "swapStandbyCv", "swapBarFill",
         "swapNextBox", "swapNextLabel", "swapNextCv",
         "swapMode", "swapScore", "swapBest", "swapTimer", "swapCombo", "swapCount",
-        "swapHoldBtn", "swapHardBtn", "swapPauseBtn", "swapRestartBtn", "swapMenuBtn",
+        "swapHoldBtn", "swapHardBtn", "swapPauseBtn", "swapRestartBtn", "swapTargetBtn", "swapSurrenderBtn", "swapMenuBtn", "swapStatus",
         "swapControls", "swapLeft", "swapSoft", "swapRot", "swapRight"
       ];
       for (var i = 0; i < ids.length; i++) el[ids[i]] = doc.getElementById(ids[i]);
@@ -172,6 +177,10 @@
           if (sc.bonus > 0) {
             setBanner("SWAP COMBO x" + sc.swapCombo + "!", "+" + sc.bonus + " BONUS", "#ff5ea8", 1300);
           }
+          if (isVersus && vsHooks.onAttack) {
+            var atkT = swap.calcAttack("tetris", cleared, sc.swapCombo);
+            if (atkT > 0) vsHooks.onAttack(atkT);
+          }
         }
       }
       if (swap.checkGameOver()) triggerGameOver();
@@ -202,6 +211,10 @@
         playSfx("clear");
         var cleared = res ? (res.cleared || groups.length * 4) : 4;
         var sc = swap.recordClear("puyo", cleared);
+        if (isVersus && vsHooks.onAttack) {
+          var atkP = swap.calcAttack("puyo", cleared, sc.swapCombo);
+          if (atkP > 0) vsHooks.onAttack(atkP);
+        }
         if (sc.bonus > 0) {
           setBanner("SWAP COMBO x" + sc.swapCombo + "!", "+" + sc.bonus + " BONUS", "#38ff8c", 1300);
         } else if (p.chain >= 2) {
@@ -209,6 +222,7 @@
         }
       } else {
         p.finishChainCycle();
+        if (isVersus && p.incoming > 0 && p.dropIncoming) p.dropIncoming();
         p.updateLevel(swap.elapsedMs / 1000);
         if (!p.game_over) p.spawnPair();
         if (swap.checkGameOver()) triggerGameOver();
@@ -229,10 +243,11 @@
     }
     function triggerGameOver() {
       phase = "over";
-      var isNew = saveBest();
+      var isNew = isVersus ? false : saveBest();
       playSfx("gameover");
       var who = swap && swap.loserKind === "puyo" ? "PUYO TOP OUT" : "TETRIS TOP OUT";
-      setBanner(isNew ? "NEW BEST!" : "GAME OVER", who + " · R 재시작", isNew ? "#ffd60a" : "#ff4d6d", 60000);
+      setBanner(isNew ? "NEW BEST!" : "GAME OVER", isVersus ? who : (who + " · R 재시작"), isNew ? "#ffd60a" : "#ff4d6d", 60000);
+      if (isVersus && vsHooks.onDead) vsHooks.onDead();
     }
 
     function togglePause() {
@@ -255,8 +270,8 @@
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
         return;
       }
-      if (k === "p") { e.preventDefault(); togglePause(); return; }
-      if (k === "r") { e.preventDefault(); restart(); return; }
+      if (k === "p" && !isVersus) { e.preventDefault(); togglePause(); return; }
+      if (k === "r" && !isVersus) { e.preventDefault(); restart(); return; }
       if (phase === "over") {
         if (k === " " || k === "enter") { e.preventDefault(); restart(); }
         return;
@@ -279,9 +294,12 @@
       el.swapRot.addEventListener("pointerdown", function (e) { e.preventDefault(); doRotate(1); });
       el.swapHoldBtn.addEventListener("click", doHold);
       el.swapHardBtn.addEventListener("click", doHardDrop);
-      el.swapPauseBtn.addEventListener("click", togglePause);
-      el.swapRestartBtn.addEventListener("click", restart);
+      el.swapPauseBtn.addEventListener("click", function () { if (!isVersus) togglePause(); });
+      el.swapRestartBtn.addEventListener("click", function () { if (!isVersus) restart(); });
+      if (el.swapTargetBtn) el.swapTargetBtn.addEventListener("click", function () { if (vsHooks.onTarget) vsHooks.onTarget(); });
+      if (el.swapSurrenderBtn) el.swapSurrenderBtn.addEventListener("click", function () { if (vsHooks.onSurrender) vsHooks.onSurrender(); });
       el.swapMenuBtn.addEventListener("click", function () {
+        if (isVersus && vsHooks.onLeave) { vsHooks.onLeave(); return; }
         close();
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
       });
@@ -587,9 +605,19 @@
       drawAll();
     }
 
+    function syncVersusUi() {
+      if (el.swapPauseBtn) el.swapPauseBtn.style.display = isVersus ? "none" : "";
+      if (el.swapRestartBtn) el.swapRestartBtn.style.display = isVersus ? "none" : "";
+      if (el.swapTargetBtn) el.swapTargetBtn.style.display = isVersus ? "" : "none";
+      if (el.swapSurrenderBtn) el.swapSurrenderBtn.style.display = isVersus ? "" : "none";
+      if (el.swapStatus) el.swapStatus.textContent = isVersus ? "⚔️ 스왑 멀티 대전 중!" : "";
+    }
     function startSingle() {
       buildDom();
+      isVersus = false;
+      vsHooks = {};
       isOpen = true;
+      syncVersusUi();
       root.classList.add("show");
       doc.body.classList.add("puyo-open");
       layout();
@@ -597,6 +625,32 @@
       if (rafId) global.cancelAnimationFrame(rafId);
       rafId = global.requestAnimationFrame(stepFrame);
     }
+    function startVersus(opts) {
+      buildDom();
+      isVersus = true;
+      vsHooks = opts || {};
+      isOpen = true;
+      syncVersusUi();
+      if (vsHooks.targetLabel) setTargetLabel(vsHooks.targetLabel);
+      root.classList.add("show");
+      doc.body.classList.add("puyo-open");
+      layout();
+      swap = new NT.SwapCore({ seed: vsHooks.seed, swapIntervalMs: NT.SWAP_INTERVAL_MS });
+      if (vsHooks.startGarbage > 0) swap.receiveGarbage(vsHooks.startGarbage);
+      phase = "play"; gravAcc = 0; puyoFlashMs = 0; puyoFlashCells = null; lastCountdown = 0; lastFrameMs = nowMs();
+      setBanner("SWAP VERSUS!", "25초마다 테트리스 ↔ 뿌요 교체", "#00f5ff", 1300);
+      updateHud(); drawAll();
+      if (rafId) global.cancelAnimationFrame(rafId);
+      rafId = global.requestAnimationFrame(stepFrame);
+    }
+    function receiveAttack(from, n) {
+      if (!swap || phase !== "play") return;
+      swap.receiveGarbage(n);
+      setStatus("⚠️ " + from + " 에게 " + n + "줄 공격 받음!");
+    }
+    function setStatus(text) { if (el.swapStatus) el.swapStatus.textContent = text || ""; }
+    function setTargetLabel(text) { if (el.swapTargetBtn) el.swapTargetBtn.innerHTML = "🎯 " + (text || "무작위") + "<small>공격 대상</small>"; }
+    function stopForResult(text) { phase = "over"; setBanner(text || "대전 종료", "", "#ffd60a", 4000); }
 
     function close() {
       isOpen = false;
@@ -608,7 +662,20 @@
 
     NT.SwapUI = {
       active: function () { return isOpen; },
+      isVersus: function () { return isOpen && isVersus; },
+      isCounting: function () { return false; },
       startSingle: startSingle,
+      startVersus: startVersus,
+      receiveAttack: receiveAttack,
+      setStatus: setStatus,
+      setTargetLabel: setTargetLabel,
+      refreshOpponent: function () {},
+      stopForResult: stopForResult,
+      boardSnapshot: function () { return swap ? swap.boardSnapshot() : null; },
+      lastStats: function () {
+        var s = swap ? swap.stats() : {};
+        return { score: s.score || 0, max_chain: s.maxChain || 0, cleared_puyos: s.clearedPuyos || 0 };
+      },
       close: close,
       stats: function () { return swap ? swap.stats() : null; },
     };

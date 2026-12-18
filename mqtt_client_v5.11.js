@@ -14,12 +14,12 @@
   var MQTT_WS_PATH = "/mqtt";
   var MQTT_KEEPALIVE = 30;
   var MQTT_ROOT = "neontetris_online_v2";
-  var VERSION = "6.0.0";
+  var VERSION = "6.1.0";
   var MAX_PLAYERS = 40;            // PC tetris_net.py MAX_PLAYERS 와 동일 (관전자 제외)
   var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   var BOARD_KEYS = ["b", "pi", "r", "x", "y", "sc", "ln", "inc", "k"];
   var BOARD_EXT_KEYS = ["h", "nx", "pc", "atk", "cmb", "b2b", "el", "evt", "to"];
-  var VALID_KINDS = { t: true, p: true };
+  var VALID_KINDS = { t: true, p: true, s: true, f: true };
   var MAX_MEMBERS = 256;           // 스냅샷 멤버 상한 (참가자 40 + 관전자; PC 는 관전자 수 제한 없음)
   var MAX_ATTACK_LINES = 500;
   var MAX_BG_B64 = 24576;
@@ -522,6 +522,7 @@
   NT.NetConfig = NT.NET_CONST;
   NT.NET_VERSION = VERSION;
   NT.NET_UTIL = {
+    VALID_KINDS: VALID_KINDS,
     sha256Hex: sha256Hex, hashPw: hashPw, verOk: verOk,
     isObj: isObj, hasOwn: hasOwn, clamp: clamp,
     normKind: normKind, normKindsMap: normKindsMap,

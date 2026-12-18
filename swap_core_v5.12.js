@@ -145,6 +145,40 @@
     return { swapCombo: this.swapCombo, bonus: bonus };
   };
 
+  SP.receiveGarbage = function (lines) {
+    var n = Math.max(0, Math.trunc(lines) || 0);
+    if (n <= 0 || this.gameOver) return 0;
+    if (this.active === "puyo" && this.puyo && this.puyo.addIncoming) {
+      this.puyo.addIncoming(n * 6);
+      return n * 6;
+    }
+    if (this.tetris && this.tetris.receive_garbage) {
+      this.tetris.receive_garbage(n);
+      return n;
+    }
+    return 0;
+  };
+
+  SP.calcAttack = function (kind, amount, swapCombo) {
+    var a = Math.max(0, Math.trunc(amount) || 0);
+    if (a <= 0) return 0;
+    var base = kind === "tetris"
+      ? (a >= 4 ? 4 : a === 3 ? 2 : a === 2 ? 1 : 0)
+      : Math.max(1, Math.floor(a / 4));
+    var comboBonus = (swapCombo && swapCombo > 0) ? 1 : 0;
+    return base + comboBonus;
+  };
+
+  SP.boardSnapshot = function () {
+    if (this.active === "puyo" && this.puyo && this.puyo.boardSnapshot) {
+      return this.puyo.boardSnapshot();
+    }
+    if (this.tetris && this.tetris.board_snapshot) {
+      return this.tetris.board_snapshot();
+    }
+    return null;
+  };
+
   SP.stats = function () {
     return {
       score: this.totalScore(),

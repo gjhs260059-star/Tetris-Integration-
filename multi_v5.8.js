@@ -122,11 +122,23 @@
 
   function runner() { return UI.runner; }
   function isPuyoMatch() { return st.myKind === "p" && !st.spectator && !!(NT.PuyoUI && NT.PuyoUI.isVersus()); }
-  function isMulti() { var r = runner(); return isPuyoMatch() || !!(r && r.mode === "multi"); }
+  function isSwapMatch() { return st.myKind === "s" && !st.spectator && !!(NT.SwapUI && NT.SwapUI.isVersus()); }
+  function isFusionMatch() { return st.myKind === "f" && !st.spectator && !!(NT.FusionUI && NT.FusionUI.isVersus()); }
+  function activeAltUI() {
+    if (isPuyoMatch()) return NT.PuyoUI;
+    if (isSwapMatch()) return NT.SwapUI;
+    if (isFusionMatch()) return NT.FusionUI;
+    return null;
+  }
+  function kindLabel(k) {
+    return k === "p" ? "🟢 뿌요뿌요" : k === "s" ? "🔄 스왑" : k === "f" ? "🧬 퓨전" : "🧱 테트리스";
+  }
+  function isMulti() { var r = runner(); return !!activeAltUI() || !!(r && r.mode === "multi"); }
   function me() { return net.nickname; }
   function dirty() { UI.markDirty(); }
   function setStatus(text) {
-    if (isPuyoMatch()) { NT.PuyoUI.setStatus(text); return; }
+    var alt = activeAltUI();
+    if (alt) { alt.setStatus(text); return; }
     var r = runner(); if (r) { r.status = text; dirty(); }
   }
   function cleanNick(v) { return NT.NetUtil.cleanNick(v); }
@@ -239,15 +251,17 @@
     } else if (k === "ATTACK") {
       if (inMatch() && !st.spectator) {
         var r = runner(), raw = Math.max(0, Math.trunc(ev.lines) || 0);
-        var srcKind = (st.matchKinds && st.matchKinds[ev.from]) || "t";
+        var rawSrc = (st.matchKinds && st.matchKinds[ev.from]) || "t";
+        var srcKind = rawSrc === "p" ? "p" : "t";
         var dstKind = isPuyoMatch() ? "p" : "t";
         var conv = NT.convertAttack(raw, srcKind, dstKind, st.matchRules, st.attackCarry);
         st.attackCarry = conv.carry;
         var n = conv.amount;
         if (n > 0) {
           st.lastAttacker = ev.from;
-          if (dstKind === "p") {
-            NT.PuyoUI.receiveAttack(ev.from, n);
+          var alt = activeAltUI();
+          if (alt) {
+            alt.receiveAttack(ev.from, n);
           } else if (r && r.core) {
             var add = Math.min(H, r.core.incoming + n) - r.core.incoming;
             if (add > 0) r.receive_garbage(add);
@@ -314,9 +328,10 @@
     if (isMulti() && st.netInMatch) {
       st.netInMatch = false;
       hideSpecStage();
-      if (isPuyoMatch()) {
-        NT.PuyoUI.stopForResult("연결이 끊어졌어요. 대전이 종료됐어요.");
-        NT.PuyoUI.close();
+      var altDisc = activeAltUI();
+      if (altDisc) {
+        altDisc.stopForResult("연결이 끊어졌어요. 대전이 종료됐어요.");
+        altDisc.close();
         openLobby("방이 닫혔거나 연결이 끊어졌어요.");
         return;
       }
@@ -475,12 +490,16 @@
     refs.btn = host ? btn(bar, "▶ 게임 시작", hostStart) : btn(bar, "준비 완료", toggleReady);
     if (NT.Puyo && NT.PuyoUI) {
       refs.kindBtn = btn(bar, "🎮 🧱 테트리스", function () {
-        var nxt = st.myKind === "p" ? "t" : "p";
+        var avail = ["t", "p"];
+        if (NT.SwapCore && NT.SwapUI) avail.push("s");
+        if (NT.FusionCore && NT.FusionUI) avail.push("f");
+        var idx = avail.indexOf(st.myKind);
+        var nxt = avail[(idx + 1) % avail.length];
         var res = net.setMyKind(nxt);
         if (res && !res.ok) { if (res.msg) setNetStatus(res.msg); return; }
         st.myKind = nxt;
         refreshWaiting();
-        setNetStatus(nxt === "p" ? "내 게임: 🟢 뿌요뿌요" : "내 게임: 🧱 테트리스");
+        setNetStatus("내 게임: " + kindLabel(nxt));
       }, "small");
     }
     refs.roleBtn = btn(bar, "👁 관전 전환", function () { net.toggleRole(); }, "small");
@@ -577,7 +596,7 @@
     lb.textContent = "";
     plist.forEach(function (p) {
       var mine = p.id === me() ? " (나)" : "";
-      var ktag = p.spec ? " [관전]" : (p.kind === "p" ? " [🟢뿌요]" : " [🧱테트리스]");
+      var ktag = p.spec ? " [관전]" : (p.kind === "p" ? " [🟢뿌요]" : p.kind === "s" ? " [🔄스왑]" : p.kind === "f" ? " [🧬퓨전]" : " [🧱테트리스]");
       var off = p.offline ? " ⚠재접속중" : "";
       var lim = getLim(limits, p.id);
       var ltxt = lim ? limitLabels(lim) : "";
@@ -610,9 +629,9 @@
     var mineP = null;
     plist.forEach(function (p) { if (p.id === me()) mineP = p; });
     var amSpec = !!(mineP && mineP.spec);
-    if (mineP && (mineP.kind === "t" || mineP.kind === "p")) st.myKind = mineP.kind;
+    if (mineP && (mineP.kind === "t" || mineP.kind === "p" || mineP.kind === "s" || mineP.kind === "f")) st.myKind = mineP.kind;
     if (refs.kindBtn) {
-      refs.kindBtn.textContent = st.myKind === "p" ? "🎮 🟢 뿌요뿌요" : "🎮 🧱 테트리스";
+      refs.kindBtn.textContent = "🎮 " + kindLabel(st.myKind);
       refs.kindBtn.disabled = amSpec;
     }
     if (refs.roleBtn) refs.roleBtn.textContent = amSpec ? "🎮 참가 전환" : "👁 관전 전환";
@@ -895,7 +914,7 @@
   // ==========================================================
   /** 내가 아직 살아서 대전 중인가 */
   function inMatch() {
-    if (isPuyoMatch()) return !!(st.netInMatch && !st.puyoDead);
+    if (activeAltUI()) return !!(st.netInMatch && !st.puyoDead);
     var r = runner();
     return !!(r && r.mode === "multi" && st.netInMatch && !r.game_over);
   }
@@ -935,7 +954,7 @@
     var startGarb = Math.trunc(Number(st.matchLimits.start_garbage) || 0);
     st.matchIds = ids.slice();
     st.matchKinds = {};
-    ids.forEach(function (n) { st.matchKinds[n] = (kinds && kinds[n] === "p") ? "p" : "t"; });
+    ids.forEach(function (n) { var k = kinds && kinds[n]; st.matchKinds[n] = (k === "p" || k === "s" || k === "f") ? k : "t"; });
     st.myKind = st.matchKinds[me()] || "t";
     st.puyoDead = false;
     st.puyoLastStats = { score: 0, max_chain: 0, cleared_puyos: 0 };
@@ -956,8 +975,12 @@
     st.specView = "auto";
     st.specPage = 0;
     hideSpecStage();
-    if (st.myKind === "p" && NT.Puyo && NT.PuyoUI) {
-      NT.PuyoUI.startVersus({
+    var altStarter = (st.myKind === "p" && NT.Puyo && NT.PuyoUI) ? NT.PuyoUI
+      : (st.myKind === "s" && NT.SwapCore && NT.SwapUI) ? NT.SwapUI
+      : (st.myKind === "f" && NT.FusionCore && NT.FusionUI) ? NT.FusionUI
+      : null;
+    if (altStarter) {
+      altStarter.startVersus({
         seed: seed,
         rules: st.matchRules,
         startGarbage: startGarb,
@@ -996,7 +1019,7 @@
     st.matchLimits = {};
     st.matchIds = ids.slice();
     st.matchKinds = {};
-    ids.forEach(function (n) { st.matchKinds[n] = (kinds && kinds[n] === "p") ? "p" : "t"; });
+    ids.forEach(function (n) { var k = kinds && kinds[n]; st.matchKinds[n] = (k === "p" || k === "s" || k === "f") ? k : "t"; });
     st.attackCarry = 0;
     st.spectator = !keepParticipant;
     aiVs.lastMatch = false;
@@ -1056,17 +1079,18 @@
   function onPuyoDead() {
     if (st.puyoDead) return;
     st.puyoDead = true;
-    if (NT.PuyoUI) st.puyoLastStats = NT.PuyoUI.lastStats();
+    var alt = activeAltUI() || NT.PuyoUI;
+    if (alt && alt.lastStats) st.puyoLastStats = alt.lastStats();
     clearTimeout(st.boardTimer);
     st.boardTimer = null;
     if (aiVs.active) {
-      if (NT.PuyoUI) NT.PuyoUI.close();
+      if (alt && alt.close) alt.close();
       aiVs.onPlayerDead();
       return;
     }
     sendBoardNow();
     net.reportDead();
-    if (NT.PuyoUI) NT.PuyoUI.close();
+    if (alt && alt.close) alt.close();
     if (st.netInMatch) {
       beginSpectating(st.matchIds, Array.from(st.deadIds).concat([me()]), st.matchKinds, true);
       setStatus("💀 탈락! 남은 플레이어를 관전 중이에요.");
@@ -1119,9 +1143,10 @@
       if (!ok) return false;
       if (!inMatch() || st.spectator) return false;
     }
-    if (isPuyoMatch()) {
-      st.puyoLastStats = NT.PuyoUI.lastStats();
-      NT.PuyoUI.stopForResult("🏳 서렌!");
+    var altSur = activeAltUI();
+    if (altSur) {
+      st.puyoLastStats = altSur.lastStats ? altSur.lastStats() : {};
+      altSur.stopForResult("🏳 서렌!");
       onPuyoDead();
       return true;
     }
@@ -1302,7 +1327,7 @@
   var TARGET_NAMES = { RANDOM: "무작위", COUNTER: "반격" };
   function updateTargetButton() {
     var label = hasOwn(TARGET_NAMES, st.targetMode) ? TARGET_NAMES[st.targetMode] : st.targetMode;
-    if (isPuyoMatch()) NT.PuyoUI.setTargetLabel(label);
+    var altTgt = activeAltUI(); if (altTgt && altTgt.setTargetLabel) altTgt.setTargetLabel(label);
     var b = doc.getElementById("bTarget");
     if (!b) return;
     b.textContent = "🎯 " + label;
@@ -1391,8 +1416,9 @@
   function drawSpec() {
     if (!isMulti()) return;
     var oppBg = (settings.bg_opts && settings.bg_opts.show_opp_bg && st.specTarget && st.specBgImgs[st.specTarget]) || null;
-    if (isPuyoMatch()) {
-      NT.PuyoUI.refreshOpponent(st.specData, st.specTarget || "", st.deadIds.has(st.specTarget), oppBg);
+    var altOpp = activeAltUI();
+    if (altOpp && altOpp.refreshOpponent) {
+      altOpp.refreshOpponent(st.specData, st.specTarget || "", st.deadIds.has(st.specTarget), oppBg);
       return;
     }
     if (UI.spec.setBg) UI.spec.setBg(oppBg);
@@ -1406,10 +1432,11 @@
     var el = st.specMatchStart > 0 ? Math.max(0, Math.min(36000, Math.floor((nowMs - st.specMatchStart) / 1000))) : 0;
     var evt = (st.lastEvtText && (nowMs - st.lastEvtTs) <= 1200) ? st.lastEvtText : "";
     var to = (st.lastAtkTo && (nowMs - st.lastAtkTs) <= 1000) ? st.lastAtkTo : "";
-    if (isPuyoMatch()) {
-      var ps = NT.PuyoUI.boardSnapshot();
+    var altSnap = activeAltUI();
+    if (altSnap) {
+      var ps = altSnap.boardSnapshot();
       if (!ps) return null;
-      var pStats = NT.PuyoUI.lastStats ? NT.PuyoUI.lastStats() : {};
+      var pStats = altSnap.lastStats ? altSnap.lastStats() : {};
       var pd = Object.assign({}, ps, {
         h: -1, nx: [],
         pc: Math.max(0, Math.trunc(pStats.pairs_placed || 0)),
@@ -1565,10 +1592,11 @@
     }
     hideSpecStage();
     if (st.myKind === "p" && !st.spectator) {
-      if (NT.PuyoUI && NT.PuyoUI.active()) {
-        st.puyoLastStats = NT.PuyoUI.lastStats();
-        NT.PuyoUI.stopForResult((winner === me() ? "🏆 승리!" : "대전 종료") + seriesMsg);
-        NT.PuyoUI.close();
+      var altEnd = activeAltUI() || (NT.PuyoUI && NT.PuyoUI.active() ? NT.PuyoUI : null);
+      if (altEnd) {
+        if (altEnd.lastStats) st.puyoLastStats = altEnd.lastStats();
+        if (altEnd.stopForResult) altEnd.stopForResult((winner === me() ? "🏆 승리!" : "대전 종료") + seriesMsg);
+        if (altEnd.close) altEnd.close();
       }
       if (winner === me()) UI.play("record");
       UI.setTrack(null);
@@ -1595,13 +1623,14 @@
   /** 대전/방 나가기. 아직 살아 있으면 탈락 처리 후 연결 종료 */
   function leaveMatch() {
     var r = runner();
-    if (isPuyoMatch()) {
+    var altLeave = activeAltUI();
+    if (altLeave) {
       if (st.netInMatch && !st.puyoDead) {
         st.puyoDead = true;
         sendBoardNow();
         net.reportDead();
       }
-      NT.PuyoUI.close();
+      altLeave.close();
     } else if (isMulti() && st.netInMatch && !st.spectator && r && !r.game_over) {
       r.end_game();
     }

@@ -376,7 +376,7 @@ async function scenario(label, mk) {
   const jv = await badVer.type("JOIN_FAIL");
   assert.strictEqual(jv.code, "VERSION", "MAJOR.MINOR mismatch must be rejected");
   await badVer.leave();
-  const patch = await mk("B", "Patch_" + label, "6.0.9");
+  const patch = await mk("B", "Patch_" + label, "6.1.9");
   await patch.join(code, false, "pw1");
   await patch.type("CONNECTED");
   await patch.leave();
@@ -562,7 +562,7 @@ async function scenario(label, mk) {
   let pyVer = hello.hello;
   async function pc(nick, ver) {
     // python side has one module-wide VERSION; set it before the JOIN is sent
-    const want = ver || "6.0.0";
+    const want = ver || "6.1.0";
     if (want !== pyVer) { await py.rpc({ op: "set_version", value: want }); pyVer = want; }
     return new PcPeer(py, nick).init();
   }
@@ -576,7 +576,7 @@ async function scenario(label, mk) {
   for (const [label, mk] of runs) {
     try {
       // python VERSION is global: negative joiners on the PC side are created right before their JOIN
-      restoreVer = async () => { if (pyVer !== "6.0.0") { await py.rpc({ op: "set_version", value: "6.0.0" }); pyVer = "6.0.0"; } };
+      restoreVer = async () => { if (pyVer !== "6.1.0") { await py.rpc({ op: "set_version", value: "6.1.0" }); pyVer = "6.1.0"; } };
       const r = await scenario(label, mk);
       console.log(`ok   - ${label} (${r.ms} ms)`);
       r.steps.forEach((s) => console.log("       · " + s));

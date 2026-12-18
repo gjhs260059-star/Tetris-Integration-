@@ -87,6 +87,7 @@
     this.maxChain = 0;
     this.level = 1;
     this.piecesPlaced = 0;
+    this.incoming = 0;
     this.game_over = false;
 
     this._refillQueue();
@@ -466,6 +467,64 @@
       chain: this.chain,
       scoreGain: scoreGain,
       more: true,
+    };
+  };
+
+  FP.receiveGarbage = function (lines) {
+    var n = Math.max(0, Math.trunc(lines) || 0);
+    if (n <= 0 || this.game_over) return 0;
+    this.incoming = Math.min(20, this.incoming + n);
+    return n;
+  };
+
+  FP.applyIncomingGarbage = function () {
+    var n = Math.min(this.incoming, 8);
+    if (n <= 0) return 0;
+    this.incoming -= n;
+    var hole = Math.floor(this.rng() * W);
+    for (var i = 0; i < n; i++) {
+      // Check if top row is occupied -> top out
+      for (var x = 0; x < W; x++) {
+        if (this.board[0][x] !== 0) this.game_over = true;
+      }
+      var row = [];
+      for (var c = 0; c < W; c++) row.push(c === hole ? 0 : 7);
+      this.board.shift();
+      this.board.push(row);
+    }
+    return n;
+  };
+
+  FP.calcAttack = function (res) {
+    if (!res) return 0;
+    var lines = Math.max(0, Math.trunc(res.clearedLines) || 0);
+    var puyos = Math.max(0, Math.trunc(res.clearedPuyos) || 0);
+    var chain = Math.max(0, Math.trunc(res.chain) || 0);
+    var base = (lines >= 4 ? 4 : lines === 3 ? 2 : lines >= 1 ? lines : 0) + Math.floor(puyos / 4);
+    var chainBonus = chain >= 2 ? chain : 0;
+    return base + chainBonus;
+  };
+
+  FP.boardSnapshot = function () {
+    var chars = [];
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var v = this.board[y][x];
+        if (v >= 1 && v <= 7) chars.push(String(v));
+        else if (v >= PUYO_MIN && v <= PUYO_MAX) chars.push(String((v - PUYO_MIN) + 1));
+        else chars.push("0");
+      }
+    }
+    return {
+      b: chars.join(""),
+      pi: this.current && this.current.kind === "mino" ? this.current.shapeId : 0,
+      r: 0,
+      x: this.current ? this.current.x : 4,
+      y: this.current ? this.current.y : 0,
+      sc: this.score,
+      ln: this.lines,
+      inc: this.incoming,
+      k: "t",
     };
   };
 

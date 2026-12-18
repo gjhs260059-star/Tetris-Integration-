@@ -16,6 +16,8 @@
     var root = null;
     var el = {};
     var isOpen = false;
+    var isVersus = false;
+    var vsHooks = {};
     var phase = "idle"; // idle | play | pause | over
     var core = null;
     var rafId = 0;
@@ -106,10 +108,13 @@
               '<button class="mbtn" id="fusionHardBtn">⤓<small>드롭</small></button>' +
               '<button class="mbtn pink" id="fusionPauseBtn">Ⅱ<small>일시정지</small></button>' +
               '<button class="mbtn" id="fusionRestartBtn">↻<small>재시작</small></button>' +
+              '<button class="mbtn target" id="fusionTargetBtn" style="display:none">🎯 무작위<small>공격 대상</small></button>' +
+              '<button class="mbtn surrender" id="fusionSurrenderBtn" style="display:none">🏳 서렌<small>항복</small></button>' +
               '<button class="mbtn pink puyoMenuBtn" id="fusionMenuBtn">☰ 메뉴</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
+        '<div id="fusionStatus" style="text-align:center;font-size:12px;color:#c77dff;min-height:16px;padding:2px 8px"></div>' +
         '<div id="fusionControls">' +
           '<button class="bigbtn" id="fusionLeft" aria-label="왼쪽">◀</button>' +
           '<button class="bigbtn" id="fusionSoft" aria-label="아래">▼</button>' +
@@ -122,7 +127,7 @@
         "fusionTop", "fusionBoardWrap", "fusionBoard", "fusionSide",
         "fusionHoldCv", "fusionNextCv",
         "fusionScore", "fusionBest", "fusionLines", "fusionPuyos", "fusionChain", "fusionLv",
-        "fusionHoldBtn", "fusionHardBtn", "fusionPauseBtn", "fusionRestartBtn", "fusionMenuBtn",
+        "fusionHoldBtn", "fusionHardBtn", "fusionPauseBtn", "fusionRestartBtn", "fusionTargetBtn", "fusionSurrenderBtn", "fusionMenuBtn", "fusionStatus",
         "fusionControls", "fusionLeft", "fusionSoft", "fusionRot", "fusionRight"
       ];
       for (var i = 0; i < ids.length; i++) el[ids[i]] = doc.getElementById(ids[i]);
@@ -146,6 +151,10 @@
       var res = core.resolveStep();
       if (res.more) {
         playSfx("clear");
+        if (isVersus && vsHooks.onAttack) {
+          var atkF = core.calcAttack(res);
+          if (atkF > 0) vsHooks.onAttack(atkF);
+        }
         var label = res.chain >= 2
           ? ("ACTIVE CHAIN x" + res.chain + "!")
           : (res.clearedLines > 0 && res.clearedPuyos > 0 ? "FUSION CLEAR!" : res.clearedLines > 0 ? (res.clearedLines + " LINE!") : "PUYO POP!");
@@ -153,7 +162,8 @@
         resolveDelayMs = 240;
       } else {
         resolveDelayMs = 0;
-        core.spawnNext();
+        if (isVersus && core.chain === 0 && core.incoming > 0) core.applyIncomingGarbage();
+        if (!core.game_over) core.spawnNext();
         if (core.game_over) triggerGameOver();
       }
     }
@@ -172,9 +182,10 @@
     }
     function triggerGameOver() {
       phase = "over";
-      var isNew = saveBest();
+      var isNew = isVersus ? false : saveBest();
       playSfx("gameover");
-      setBanner(isNew ? "NEW BEST!" : "GAME OVER", "R 또는 Space로 재시작", isNew ? "#ffd60a" : "#ff4d6d", 60000);
+      setBanner(isNew ? "NEW BEST!" : "GAME OVER", isVersus ? "TOP OUT" : "R 또는 Space로 재시작", isNew ? "#ffd60a" : "#ff4d6d", 60000);
+      if (isVersus && vsHooks.onDead) vsHooks.onDead();
     }
 
     function doMove(dx) {
@@ -225,8 +236,8 @@
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
         return;
       }
-      if (k === "p") { e.preventDefault(); togglePause(); return; }
-      if (k === "r") { e.preventDefault(); restart(); return; }
+      if (k === "p" && !isVersus) { e.preventDefault(); togglePause(); return; }
+      if (k === "r" && !isVersus) { e.preventDefault(); restart(); return; }
       if (phase === "over") {
         if (k === " " || k === "enter") { e.preventDefault(); restart(); }
         return;
@@ -249,9 +260,12 @@
       el.fusionRot.addEventListener("pointerdown", function (e) { e.preventDefault(); doRotate(1); });
       el.fusionHoldBtn.addEventListener("click", doHold);
       el.fusionHardBtn.addEventListener("click", doHardDrop);
-      el.fusionPauseBtn.addEventListener("click", togglePause);
-      el.fusionRestartBtn.addEventListener("click", restart);
+      el.fusionPauseBtn.addEventListener("click", function () { if (!isVersus) togglePause(); });
+      el.fusionRestartBtn.addEventListener("click", function () { if (!isVersus) restart(); });
+      if (el.fusionTargetBtn) el.fusionTargetBtn.addEventListener("click", function () { if (vsHooks.onTarget) vsHooks.onTarget(); });
+      if (el.fusionSurrenderBtn) el.fusionSurrenderBtn.addEventListener("click", function () { if (vsHooks.onSurrender) vsHooks.onSurrender(); });
       el.fusionMenuBtn.addEventListener("click", function () {
+        if (isVersus && vsHooks.onLeave) { vsHooks.onLeave(); return; }
         close();
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
       });
@@ -451,9 +465,19 @@
       drawAll();
     }
 
+    function syncVersusUi() {
+      if (el.fusionPauseBtn) el.fusionPauseBtn.style.display = isVersus ? "none" : "";
+      if (el.fusionRestartBtn) el.fusionRestartBtn.style.display = isVersus ? "none" : "";
+      if (el.fusionTargetBtn) el.fusionTargetBtn.style.display = isVersus ? "" : "none";
+      if (el.fusionSurrenderBtn) el.fusionSurrenderBtn.style.display = isVersus ? "" : "none";
+      if (el.fusionStatus) el.fusionStatus.textContent = isVersus ? "⚔️ 퓨전 멀티 대전 중!" : "";
+    }
     function startSingle() {
       buildDom();
+      isVersus = false;
+      vsHooks = {};
       isOpen = true;
+      syncVersusUi();
       root.classList.add("show");
       doc.body.classList.add("puyo-open");
       layout();
@@ -461,6 +485,32 @@
       if (rafId) global.cancelAnimationFrame(rafId);
       rafId = global.requestAnimationFrame(stepFrame);
     }
+    function startVersus(opts) {
+      buildDom();
+      isVersus = true;
+      vsHooks = opts || {};
+      isOpen = true;
+      syncVersusUi();
+      if (vsHooks.targetLabel) setTargetLabel(vsHooks.targetLabel);
+      root.classList.add("show");
+      doc.body.classList.add("puyo-open");
+      layout();
+      core = new NT.FusionCore({ seed: vsHooks.seed });
+      if (vsHooks.startGarbage > 0) { core.receiveGarbage(vsHooks.startGarbage); core.applyIncomingGarbage(); }
+      phase = "play"; gravAcc = 0; resolveDelayMs = 0; lastFrameMs = nowMs();
+      setBanner("FUSION VERSUS!", "테트리미노+뿌요 동시 연쇄!", "#c77dff", 1300);
+      updateHud(); drawAll();
+      if (rafId) global.cancelAnimationFrame(rafId);
+      rafId = global.requestAnimationFrame(stepFrame);
+    }
+    function receiveAttack(from, n) {
+      if (!core || phase !== "play") return;
+      core.receiveGarbage(n);
+      setStatus("⚠️ " + from + " 에게 " + n + "줄 공격 받음!");
+    }
+    function setStatus(text) { if (el.fusionStatus) el.fusionStatus.textContent = text || ""; }
+    function setTargetLabel(text) { if (el.fusionTargetBtn) el.fusionTargetBtn.innerHTML = "🎯 " + (text || "무작위") + "<small>공격 대상</small>"; }
+    function stopForResult(text) { phase = "over"; setBanner(text || "대전 종료", "", "#ffd60a", 4000); }
 
     function close() {
       isOpen = false;
@@ -472,7 +522,20 @@
 
     NT.FusionUI = {
       active: function () { return isOpen; },
+      isVersus: function () { return isOpen && isVersus; },
+      isCounting: function () { return false; },
       startSingle: startSingle,
+      startVersus: startVersus,
+      receiveAttack: receiveAttack,
+      setStatus: setStatus,
+      setTargetLabel: setTargetLabel,
+      refreshOpponent: function () {},
+      stopForResult: stopForResult,
+      boardSnapshot: function () { return core ? core.boardSnapshot() : null; },
+      lastStats: function () {
+        var s = core ? core.stats() : {};
+        return { score: s.score || 0, max_chain: s.maxChain || 0, cleared_puyos: s.clearedPuyos || 0 };
+      },
       close: close,
       stats: function () { return core ? core.stats() : null; },
     };

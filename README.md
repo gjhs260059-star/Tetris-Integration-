@@ -1,4 +1,4 @@
-# NEON TETRIS v6.0.0 (Web/PWA 통합)
+# NEON TETRIS v6.1.0 (Web/PWA 통합)
 
 PC·태블릿·모바일을 하나의 **Web/PWA 코드베이스**로 통합한 NEON TETRIS입니다.  
 기존 PC Python 버전(`tetris.py`, `tetris_net.py`, `puyo.py`, `launcher.py`, `version.json`)은 **레거시 아카이브로 동결**되었으며, 모든 신규 기능과 유지보수는 Web/PWA 쪽에서만 진행합니다.
@@ -11,7 +11,7 @@ PC·태블릿·모바일을 하나의 **Web/PWA 코드베이스**로 통합한 N
   - `?pc=1`: 동결된 레거시 PC 안내 페이지(`pc.html`)로 이동합니다.
   - `?m=1` / `?auto=1`: 뷰 선택 강제/초기화 (`localStorage.nt_view`).
 - **배포**: GitHub Pages → Settings → Pages → `main` / `(root)`.
-- **PWA / 캐시**: `manifest.json`은 `"orientation": "any"`로 태블릿 가로·세로 회전을 허용합니다. JS·CSS·HTML 수정 시 `sw.js`의 `CACHE_NAME`을 반드시 올려야 합니다 (현재 `neontetris-mobile-v6.0.0`).
+- **PWA / 캐시**: `manifest.json`은 `"orientation": "any"`로 태블릿 가로·세로 회전을 허용합니다. JS·CSS·HTML 수정 시 `sw.js`의 `CACHE_NAME`을 반드시 올려야 합니다 (현재 `neontetris-mobile-v6.1.0`).
 
 ## 주요 기능
 

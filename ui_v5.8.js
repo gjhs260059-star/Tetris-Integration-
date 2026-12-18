@@ -1395,7 +1395,7 @@
   }
 
   NT.UI = {
-    version: "6.0.0",
+    version: "6.1.0",
     notifyMatchStart: function (msg) { return matchNotifier.notify(msg); },
     requestOsNotify: function (cb) {
       if (!global.Notification) { if (cb) cb("unsupported"); return; }
