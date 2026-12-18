@@ -482,6 +482,30 @@
           buildSettings();
         }, "small" + (active ? " pink" : ""));
       });
+      var tcWrap = row("🖥 하단 터치 버튼 표시");
+      var tcBtns = mk("div", "presets", null, tcWrap);
+      [["auto", "자동(PC 숨김)"], ["on", "항상 켜기"], ["off", "항상 끄기"]].forEach(function (pair) {
+        var active = (settings.touchControls || "auto") === pair[0];
+        btn(tcBtns, pair[1], function () {
+          settings.touchControls = pair[0];
+          applyLayoutPrefs();
+          if (c.layout) c.layout();
+          saveSettings();
+          buildSettings();
+        }, "small" + (active ? " pink" : ""));
+      });
+      toggle("🔔 매치 시작 OS 알림 (최소화 시)", function () { return !!settings.osNotify; }, function (v) {
+        if (v && c.requestOsNotify) {
+          c.requestOsNotify(function (perm) {
+            settings.osNotify = (perm === "granted");
+            saveSettings();
+            buildSettings();
+          });
+          return;
+        }
+        settings.osNotify = false;
+        saveSettings();
+      });
       toggle("📳 진동 피드백 (햅틱)", function () { return settings.haptic; }, function (v) { settings.haptic = v; if (v) haptic("clear"); saveSettings(); });
       toggle("☀ 화면 꺼짐 방지 (Wake Lock)", function () { return settings.wakeLock; }, function (v) { settings.wakeLock = v; if (!v) WakeLock.release(); saveSettings(); });
       note("보드: 좌우 드래그 = 이동 · 아래로 스와이프 = 즉시 낙하 · 탭 = 시계 회전");
@@ -641,9 +665,42 @@
     var PATCH_SEEN_KEY = "nt_patch_seen";
     var PATCH_TAGS = { "신규": "new", "변경": "chg", "수정": "fix", "밸런스": "bal" };
 
+    var WEB_PATCH_NOTES = [
+      {
+        version: "6.0.0",
+        date: "2026-12-17",
+        title: "Web/PWA 단일 통합 · 스왑/퓨전 모드 · AI 시리즈전 · PC 편의 기능",
+        sections: [
+          {
+            name: "신규",
+            items: [
+              "스왑 모드 (테트리스↔뿌요): 25초마다 3·2·1 카운트다운 후 보드 자동 교체, 교체 전후 연속 클리어 시 스왑 콤보 보너스(+500×콤보) 및 최고 점수 저장",
+              "퓨전 모드 (테트리스+뿌요): 단일 10×20 보드에서 테트리미노와 뿌요 혼합 낙하, 테트리미노가 뿌요를 밟고 위로 튕겨 올리는 물리 및 동시 액티브 체인·최고 점수 저장",
+              "AI 대전 시리즈전 (FT1 / FT2 / FT3) 및 세트 종료 후 3초 자동 다음 세트 전환 추가",
+              "PC 편의 기능: 마우스/키보드 환경(pointer: fine) 하단 터치바 자동 숨김(설정에서 자동/켜기/끄기 전환), 탭 비활성 시 제목 깜빡임 및 OS 웹 알림 토글, 새 버전 SW 업데이트 토스트 추가"
+            ]
+          },
+          {
+            name: "변경",
+            items: [
+              "PC·태블릿·모바일을 Web/PWA 단일 코드베이스로 통합 (기존 Python 버전은 레거시 동결, ?pc=1로 안내 페이지 유지)",
+              "태블릿/iPad PWA 가로·세로 회전 잠금 해제 (manifest orientation: any)",
+              "코어·AI·멀티 규칙·관전·MQTT·레이아웃·렌더러 모듈 클린 아키텍처 분리"
+            ]
+          }
+        ]
+      }
+    ];
+
     function patchNotes() {
-      var n = NT.PATCH_NOTES;
-      return Array.isArray(n) ? n.filter(function (x) { return x && typeof x.version === "string"; }) : [];
+      var n = Array.isArray(NT.PATCH_NOTES) ? NT.PATCH_NOTES : [];
+      var merged = WEB_PATCH_NOTES.concat(n);
+      var seen = {};
+      return merged.filter(function (x) {
+        if (!x || typeof x.version !== "string" || seen[x.version]) return false;
+        seen[x.version] = true;
+        return true;
+      });
     }
     function lsGet(k) { try { return global.localStorage.getItem(k); } catch (e) { return null; } }
     function lsSet(k, v) { try { global.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
@@ -807,6 +864,18 @@
             "다인전 그리드 ↔ 포커스 + 미니 스트립 전환, AUTO-CAM 자동 추적 지원",
             "플레이어 카드 탭으로 집중 관전, 하단 이모지 버튼(🔥 👏 😱 😂 💀) 전송",
             "하단 💬 채팅 바에서 띄어쓰기 포함 최대 100자 실시간 채팅 가능"
+          ]}
+        ]},
+        { id: "mix", label: "🔄 스왑·퓨전", secs: [
+          { t: "스왑 모드 (테트리스↔뿌요)", items: [
+            "테트리스 보드와 뿌요 보드를 동시에 운용하며 25초마다 3·2·1 카운트다운 후 자동 교체",
+            "교체 전후 3.5초 이내에 두 보드에서 연속 클리어하면 스왑 콤보 보너스(+500 × 콤보)",
+            "한쪽 보드라도 상단이 막히면 게임오버 · 최고 점수는 자동 저장"
+          ]},
+          { t: "퓨전 모드 (테트리스+뿌요)", items: [
+            "단일 10×20 보드에서 뿌요 2쌍 → 테트리미노 1개 리듬으로 혼합 낙하 (홀드·고스트 지원)",
+            "테트리미노는 뿌요를 밟고 통과해 착지하며, 깔린 뿌요는 테트리미노 위로 튕겨 올라감",
+            "10칸 가로줄 삭제와 같은 색 뿌요 4개 이상 제거가 연쇄로 이어지는 액티브 체인으로 고득점"
           ]}
         ]}
       ];

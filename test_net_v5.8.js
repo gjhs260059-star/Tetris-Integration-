@@ -16,6 +16,7 @@ const ctx = {
 ctx.window = ctx;
 ctx.globalThis = ctx;
 vm.runInNewContext(fs.readFileSync(__dirname + "/core_v5.8.js", "utf8"), ctx, { filename: "core_v5.8.js" });
+vm.runInNewContext(fs.readFileSync(__dirname + "/mqtt_client_v5.11.js", "utf8"), ctx, { filename: "mqtt_client_v5.11.js" });
 vm.runInNewContext(fs.readFileSync(__dirname + "/net_v5.8.js", "utf8"), ctx, { filename: "net_v5.8.js" });
 
 const NT = ctx.NT;
@@ -138,10 +139,10 @@ test("N1: hashPw matches Node/Python SHA-256('nt_pw:' + p)[:24] + verOk", async 
     const expected = trimmed ? crypto.createHash("sha256").update("nt_pw:" + trimmed, "utf8").digest("hex").slice(0, 24) : "";
     assert.strictEqual(U.hashPw(pw), expected, "Mismatch for: " + pw);
   }
-  assert.strictEqual(U.verOk("5.11.0"), true);
-  assert.strictEqual(U.verOk("5.11.9"), true);
-  assert.strictEqual(U.verOk("5.11.0-mobile"), true);
-  assert.strictEqual(U.verOk("5.10.3"), false);
+  assert.strictEqual(U.verOk("6.0.0"), true);
+  assert.strictEqual(U.verOk("6.0.9"), true);
+  assert.strictEqual(U.verOk("6.0.0-mobile"), true);
+  assert.strictEqual(U.verOk("5.11.0"), false);
   assert.strictEqual(U.verOk("5.4-mobile"), false);
 });
 

@@ -11,7 +11,7 @@ const assert = require("assert");
 const ctx = { console };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-for (const f of ["core_v5.8.js", "stores_v5.4.js", "themes_v5.4.js", "effects_v5.4.js", "replay_v5.4.js"]) {
+for (const f of ["core_v5.8.js", "ai_tetris_v5.11.js", "runner_v5.11.js", "stores_v5.4.js", "themes_v5.4.js", "effects_v5.4.js", "replay_v5.4.js"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8"), ctx, { filename: f });
 }
 const NT = ctx.NT;
@@ -664,7 +664,7 @@ test("replay store: QuotaExceeded -> evict oldest unprotected and retry, else nu
 
 // ---- Phase 1 v5.8.0 extensions ----
 test("v5.8 VERSION & DEFAULT_RULES 4 new Puyo keys + backward compat", () => {
-  assert.strictEqual(NT.VERSION, "5.11.0");
+  assert.strictEqual(NT.VERSION, "6.0.0");
   assert.strictEqual(NT.DEFAULT_RULES.puyo_div, 70);
   assert.strictEqual(NT.DEFAULT_RULES.t2p, 6);
   assert.strictEqual(NT.DEFAULT_RULES.p2t, 6);

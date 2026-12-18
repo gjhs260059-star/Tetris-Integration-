@@ -548,22 +548,7 @@
     img.src = "data:image/jpeg;base64," + b64;
   }
 
-  var specChatOpen = false;
-  var specChatUnread = 0;
-  function appendSpecChat(nick, txt) {
-    var log = doc.getElementById("ssChatLog");
-    if (!log) return;
-    var row = mk("div", "ssChatMsg", null, log);
-    mk("b", "", nick + ":", row);
-    row.appendChild(doc.createTextNode(txt));
-    while (log.children.length > 60) log.removeChild(log.firstChild);
-    log.scrollTop = log.scrollHeight;
-    if (!specChatOpen) {
-      specChatUnread += 1;
-      var ub = doc.getElementById("ssChatUnread");
-      if (ub) { ub.textContent = String(specChatUnread); ub.style.display = ""; }
-    }
-  }
+  // appendSpecChat delegated to spectate_stage_v5.11.js
   function onChatEvent(ev) {
     var nick = String(ev.id || "?").slice(0, 20);
     var txt = Array.from(String(ev.text || "")).slice(0, 100).join("");
@@ -702,9 +687,8 @@
   }
 
   function rollRandomRule() {
-    var names = Object.keys(NT.RULE_PRESETS);
-    if (!names.length) return;
-    var pick = names[Math.floor(Math.random() * names.length)];
+    var pick = NT.MultiRules.pickRandomRulePreset(NT.RULE_PRESETS);
+    if (!pick) return;
     applyRulePreset(pick);
     setNetStatus("🎲 랜덤 룰렛 당첨: " + pick + "!");
   }
@@ -794,23 +778,8 @@
       setNetStatus("아래 목록에서 핸디캡을 걸 플레이어를 먼저 선택해 주세요.");
       return;
     }
-    var d = Object.assign({}, st.limits.get(nick) || {});
-    if (field === "atk_mult") {
-      var steps = [1.0, 1.25, 1.5, 0.5, 0.75];
-      var cur = (typeof d.atk_mult === "number") ? d.atk_mult : 1.0;
-      var idx = steps.indexOf(cur);
-      var nxt = steps[(idx + 1) % steps.length];
-      if (Math.abs(nxt - 1.0) < 0.01) delete d.atk_mult;
-      else d.atk_mult = nxt;
-    } else if (field === "start_garbage") {
-      var gsteps = [0, 2, 4, 6];
-      var gcur = Math.trunc(Number(d.start_garbage) || 0);
-      var gidx = gsteps.indexOf(gcur);
-      var gnxt = gsteps[(gidx + 1) % gsteps.length];
-      if (gnxt <= 0) delete d.start_garbage;
-      else d.start_garbage = gnxt;
-    }
-    if (Object.keys(d).length) st.limits.set(nick, d);
+    var nextLim = NT.MultiRules.cycleHandicapLimit(st.limits.get(nick), field);
+    if (nextLim) st.limits.set(nick, nextLim);
     else st.limits.delete(nick);
     pushRulesInfo();
     refreshWaiting();
@@ -955,6 +924,7 @@
   }
 
   function beginMultiplayer(seed, ids, rules, limits, kinds) {
+    if (UI.notifyMatchStart) UI.notifyMatchStart("⚔ 매치 시작! — NEON TETRIS");
     clearTimeout(st.specReturnTimer);
     st.specReturnTimer = null;
     clearTimeout(st.seriesNextTimer);
@@ -1172,6 +1142,9 @@
     myKind: "t",
     aiKind: "t",
     level: "중급",
+    seriesTarget: 1,
+    seriesScores: {},
+    nextSetTimer: null,
     aiCore: null,
     aiBot: null,
     timer: null,
@@ -1179,6 +1152,7 @@
     cleanup: function () {
       this.active = false;
       if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+      if (this.nextSetTimer) { clearTimeout(this.nextSetTimer); this.nextSetTimer = null; }
       this.aiCore = null;
       this.aiBot = null;
     },
@@ -1214,10 +1188,13 @@
       addRow("AI 난이도 선택",
         [["초급", "초급"], ["중급", "중급"], ["상급", "상급"], ["마스터", "마스터"], ["챔피언", "챔피언"]],
         function () { return aiVs.level; }, function (v) { aiVs.level = v; });
+      addRow("매치 포맷 (선승제)",
+        [[1, "단판 (FT1)"], [2, "2선승 (FT2)"], [3, "3선승 (FT3)"]],
+        function () { return aiVs.seriesTarget; }, function (v) { aiVs.seriesTarget = v; aiVs.seriesScores = {}; });
       paintAll();
 
       var bar = mk("div", "bbar", null, body);
-      btn(bar, "▶ AI 대전 시작", function () { aiVs.startMatch(); });
+      btn(bar, "▶ AI 대전 시작", function () { aiVs.seriesScores = {}; aiVs.startMatch(); });
     },
     startMatch: function () {
       this.cleanup();
@@ -1308,21 +1285,16 @@
   }
 
   function aliveOthers() {
-    var mine = me();
-    return st.matchIds.filter(function (p) { return p !== mine && !st.deadIds.has(p); });
+    return NT.MultiRules.aliveOthers(st.matchIds, st.deadIds, me());
   }
 
   function resolveTarget() {
-    var others = aliveOthers();
-    if (st.targetMode === "COUNTER") return others.indexOf(st.lastAttacker) >= 0 ? st.lastAttacker : "RANDOM";
-    return others.indexOf(st.targetMode) >= 0 ? st.targetMode : "RANDOM";
+    return NT.MultiRules.resolveTarget(st.matchIds, st.deadIds, me(), st.targetMode, st.lastAttacker);
   }
 
   function cycleTarget() {
     if (!isMulti()) return;
-    var options = ["RANDOM", "COUNTER"].concat(aliveOthers());
-    var cur = options.indexOf(st.targetMode) >= 0 ? st.targetMode : "RANDOM";
-    st.targetMode = options[(options.indexOf(cur) + 1) % options.length];
+    st.targetMode = NT.MultiRules.nextTargetMode(st.matchIds, st.deadIds, me(), st.targetMode);
     updateTargetButton();
     setStatus("🎯 공격 대상: " + st.targetMode);
   }
@@ -1556,26 +1528,26 @@
     var seriesMsg = "";
     clearTimeout(st.seriesNextTimer);
     st.seriesNextTimer = null;
-    if (winner && !aiVs.active) {
-      if (ft >= 2) {
-        st.seriesScores[winner] = (st.seriesScores[winner] || 0) + 1;
-        var wSc = st.seriesScores[winner];
-        if (wSc >= ft) {
-          st.sessionWins[winner] = (st.sessionWins[winner] || 0) + 1;
-          seriesMsg = " (FT" + ft + " 최종 우승! 누적 " + st.sessionWins[winner] + "승)";
-          st.seriesScores = {};
-        } else {
-          seriesMsg = " (세트 " + wSc + "/" + ft + " — 4초 후 다음 세트)";
-          if (net.isHost && net.connected) {
-            st.seriesNextTimer = setTimeout(function () {
-              st.seriesNextTimer = null;
-              if (net.isHost && net.connected && !st.netInMatch) hostStart(true, true);
-            }, 4000);
-          }
-        }
-      } else {
-        st.sessionWins[winner] = (st.sessionWins[winner] || 0) + 1;
-        seriesMsg = " (누적 " + st.sessionWins[winner] + "승)";
+    if (winner && aiVs.lastMatch && !net.connected) {
+      var aiRes = NT.MultiRules.applyAiSeriesOutcome(aiVs.seriesScores, winner, aiVs.seriesTarget);
+      aiVs.seriesScores = aiRes.seriesScores;
+      seriesMsg = aiRes.seriesMsg;
+      if (aiRes.shouldScheduleNext) {
+        aiVs.nextSetTimer = setTimeout(function () {
+          aiVs.nextSetTimer = null;
+          if (aiVs.lastMatch && !net.connected) aiVs.startMatch();
+        }, 3000);
+      }
+    } else if (winner && !aiVs.active) {
+      var res = NT.MultiRules.applySeriesOutcome(st.seriesScores, st.sessionWins, winner, ft);
+      st.seriesScores = res.seriesScores;
+      st.sessionWins = res.sessionWins;
+      seriesMsg = res.seriesMsg;
+      if (res.shouldScheduleNext && net.isHost && net.connected) {
+        st.seriesNextTimer = setTimeout(function () {
+          st.seriesNextTimer = null;
+          if (net.isHost && net.connected && !st.netInMatch) hostStart(true, true);
+        }, 4000);
       }
     }
     if (st.spectator) {
@@ -1684,790 +1656,26 @@
   UI.onTarget = cycleTarget;
 
   // ==========================================================
-  // TETR.IO-style Full-Stage Spectate Renderer (Mobile)
+  // TETR.IO-style Full-Stage Spectate (delegated to spectate_stage_v5.11.js)
   // ==========================================================
-  var MOBILE_GRID_PAGE = 6;
-  var PUYO_PALETTE = { 1: "#FF5252", 2: "#448AFF", 3: "#69F0AE", 4: "#FFD740", 5: "#9AA3B8" };
+  var stage = NT.createSpectateStage({
+    st: st, net: net, UI: UI, doc: doc, aiVs: aiVs, settings: settings,
+    QUICK_EMOTES: QUICK_EMOTES, isMulti: isMulti, runner: runner, me: me,
+    leaveMatch: leaveMatch, specEnsure: specEnsure, mk: mk
+  });
+  function resetSpecFx() { return stage.resetSpecFx(); }
+  function specStageActive() { return stage.specStageActive(); }
+  function effectiveSpecView() { return stage.effectiveSpecView(); }
+  function specPickBest() { return stage.specPickBest(); }
+  function updateSpecWatch() { return stage.updateSpecWatch(); }
+  function toggleSpecView() { return stage.toggleSpecView(); }
+  function stepSpecStage(step) { return stage.stepSpecStage(step); }
+  function onBoardTelemetry(nick, d) { return stage.onBoardTelemetry(nick, d); }
+  function showSpecStage() { return stage.showSpecStage(); }
+  function hideSpecStage() { return stage.hideSpecStage(); }
+  function markSpecStageDirty() { return stage.markSpecStageDirty(); }
+  function appendSpecChat(nick, txt) { return stage.appendSpecChat(nick, txt); }
 
-  function resetSpecFx() {
-    st.specBoards = {};
-    st.elimRank = {};
-    st.specKillFeed = [];
-    st.specBeams = [];
-    st.specFloatEmotes = [];
-    st.specLastAtkSeq = {};
-    st.specLastAttacker = {};
-    st.specHitFlash = {};
-    st.specBoardBoxes = {};
-    st.specCardRects = [];
-    st.specAutoCamTs = 0;
-    st.specMatchStart = Date.now();
-    st.puyoSentTotal = 0;
-    st.lastEvtText = "";
-    st.lastEvtTs = 0;
-    st.atkSeq = 0;
-    st.lastAtkTo = "";
-    st.lastAtkTs = 0;
-  }
-
-  function specStageActive() {
-    if (!isMulti() || !st.matchIds.length) return false;
-    if (aiVs.active || (aiVs.lastMatch && !net.connected)) return false;
-    var r = runner();
-    return !!(st.spectator || st.puyoDead || (r && r.game_over));
-  }
-
-  function gridOrder() {
-    var mine = me();
-    var others = st.matchIds.filter(function (p) { return p !== mine; });
-    return others.filter(function (p) { return !st.deadIds.has(p); })
-      .concat(others.filter(function (p) { return st.deadIds.has(p); }));
-  }
-
-  function gridPages() {
-    return Math.max(1, Math.ceil(gridOrder().length / MOBILE_GRID_PAGE));
-  }
-
-  function gridPageIds() {
-    st.specPage = Math.max(0, Math.min(st.specPage, gridPages() - 1));
-    var s = st.specPage * MOBILE_GRID_PAGE;
-    return gridOrder().slice(s, s + MOBILE_GRID_PAGE);
-  }
-
-  function effectiveSpecView() {
-    if (st.specView === "auto") return gridOrder().length <= 2 ? "vs" : "grid";
-    if (st.specView === "focus" || st.specView === "single") return "focus";
-    return "grid";
-  }
-
-  function ensureFocusTarget() {
-    var order = gridOrder();
-    if (!order.length) { st.specTarget = null; return; }
-    if (order.indexOf(st.specTarget) < 0) {
-      var alive = order.filter(function (p) { return !st.deadIds.has(p); });
-      if (alive.length) {
-        alive.sort(function (a, b) {
-          return ((st.specBoards[b] && st.specBoards[b].ln) || -1) - ((st.specBoards[a] && st.specBoards[a].ln) || -1);
-        });
-        st.specTarget = alive[0];
-      } else {
-        st.specTarget = order[0];
-      }
-    }
-  }
-
-  function specPickBest() {
-    var alive = gridOrder().filter(function (p) { return !st.deadIds.has(p); });
-    if (alive.length) {
-      alive.sort(function (a, b) {
-        return ((st.specBoards[b] && st.specBoards[b].ln) || -1) - ((st.specBoards[a] && st.specBoards[a].ln) || -1);
-      });
-      st.specTarget = alive[0];
-    } else {
-      var o = gridOrder();
-      st.specTarget = o.length ? o[0] : null;
-    }
-    updateSpecWatch();
-  }
-
-  function requestOppBgIfNeeded(nick) {
-    if (!aiVs.active && net.connected && st.netInMatch &&
-        settings.bg_opts && settings.bg_opts.show_opp_bg &&
-        nick && !st.specBgRequested.has(nick)) {
-      if (net.requestBg(nick)) st.specBgRequested.add(nick);
-    }
-  }
-
-  function updateSpecWatch() {
-    if (!isMulti() || !net.connected) return;
-    if (!specStageActive()) { specEnsure(); return; }
-    var mode = effectiveSpecView();
-    var targets = [];
-    if (mode === "vs") {
-      targets = gridOrder().slice(0, 2);
-      targets.forEach(requestOppBgIfNeeded);
-    } else if (mode === "grid") {
-      targets = gridPageIds();
-    } else {
-      ensureFocusTarget();
-      var order = gridOrder();
-      if (st.specTarget) {
-        targets.push(st.specTarget);
-        requestOppBgIfNeeded(st.specTarget);
-      }
-      order.forEach(function (p) {
-        if (p !== st.specTarget && targets.length < 5) targets.push(p);
-      });
-    }
-    net.setWatch(targets);
-  }
-
-  function toggleSpecView() {
-    if (!specStageActive()) return;
-    if (effectiveSpecView() === "focus") {
-      st.specView = "auto";
-    } else {
-      st.specView = "focus";
-      ensureFocusTarget();
-    }
-    updateSpecWatch();
-    markSpecStageDirty();
-  }
-
-  function stepSpecStage(step) {
-    if (!specStageActive()) return;
-    if (effectiveSpecView() === "grid") {
-      var pages = gridPages();
-      st.specPage = ((st.specPage + step) % pages + pages) % pages;
-    } else {
-      var order = gridOrder();
-      if (!order.length) return;
-      var i = order.indexOf(st.specTarget);
-      if (i < 0) i = -step;
-      st.specTarget = order[((i + step) % order.length + order.length) % order.length];
-    }
-    updateSpecWatch();
-    markSpecStageDirty();
-  }
-
-  function onBoardTelemetry(nick, d) {
-    var nowMs = Date.now();
-    if (d.to && d.to.indexOf(":") >= 0) {
-      var parts = d.to.split(":");
-      if (parts.length === 3) {
-        var seq = parseInt(parts[0], 10) || 0;
-        var target = parts[1];
-        var lines = parseInt(parts[2], 10) || 0;
-        if (seq > (st.specLastAtkSeq[nick] || 0) && lines > 0) {
-          st.specLastAtkSeq[nick] = seq;
-          if (target && target !== "RANDOM" && st.matchIds.indexOf(target) >= 0) {
-            st.specLastAttacker[target] = { by: nick, ts: nowMs };
-            st.specHitFlash[target] = nowMs;
-            st.specBeams.push({ src: nick, dst: target, n: lines, t0: nowMs });
-            if (st.specBeams.length > 20) st.specBeams = st.specBeams.slice(-20);
-            if (specStageActive()) markSpecStageDirty();
-          }
-        }
-      }
-    }
-    if (st.specAutoCam && specStageActive() && effectiveSpecView() === "focus" &&
-        !st.deadIds.has(nick) && nick !== st.specTarget && (nowMs - st.specAutoCamTs) >= 4000) {
-      var score = ((d.cmb || 0) * 2) + ((d.b2b || 0) >= 2 ? 3 : 0) + (d.evt ? 4 : 0) + ((d.inc || 0) >= 6 ? 3 : 0);
-      if (score >= 4) {
-        st.specTarget = nick;
-        st.specAutoCamTs = nowMs;
-        updateSpecWatch();
-      }
-    }
-  }
-
-  function showSpecStage() {
-    var elStage = doc.getElementById("specStage");
-    if (!elStage) return;
-    st.stageOpen = true;
-    elStage.classList.add("on");
-    elStage.setAttribute("aria-hidden", "false");
-    markSpecStageDirty();
-  }
-
-  function hideSpecStage() {
-    st.stageOpen = false;
-    if (st.specRaf) {
-      try { global.cancelAnimationFrame(st.specRaf); } catch (e) {}
-      st.specRaf = 0;
-    }
-    var elStage = doc.getElementById("specStage");
-    if (elStage) {
-      elStage.classList.remove("on");
-      elStage.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  function markSpecStageDirty() {
-    st.specDirty = true;
-    if (!st.stageOpen || st.specRaf) return;
-    if (typeof global.requestAnimationFrame === "function") {
-      st.specRaf = global.requestAnimationFrame(specStageFrame);
-    } else {
-      drawSpecStage();
-    }
-  }
-
-  function specStageFrame() {
-    st.specRaf = 0;
-    if (!st.stageOpen || !specStageActive()) { hideSpecStage(); return; }
-    var keepAnim = drawSpecStage();
-    st.specDirty = false;
-    if (keepAnim && typeof global.requestAnimationFrame === "function") {
-      st.specRaf = global.requestAnimationFrame(specStageFrame);
-    }
-  }
-
-  function boardInDanger(d) {
-    if (!d) return false;
-    if ((d.inc || 0) >= 6) return true;
-    var b = d.b || "";
-    if (d.k === "p") {
-      for (var i = 6; i < Math.min(18, b.length); i++) if (b[i] !== "0") return true;
-      return false;
-    }
-    for (var j = 0; j < Math.min(40, b.length); j++) if (b[j] !== "0") return true;
-    return false;
-  }
-
-  function rotateShapeJS(shape, rot) {
-    var cur = shape.map(function (row) { return row.slice(); });
-    var times = ((rot % 4) + 4) % 4;
-    for (var t = 0; t < times; t++) {
-      var rows = cur.length, cols = cur[0].length, next = [];
-      for (var c = 0; c < cols; c++) {
-        var nr = [];
-        for (var r = rows - 1; r >= 0; r--) nr.push(cur[r][c]);
-        next.push(nr);
-      }
-      cur = next;
-    }
-    return cur;
-  }
-
-  function calcGhostY(d) {
-    var pi = d.pi;
-    if (!(pi >= 0 && pi < 7) || d.k === "p") return null;
-    var b = d.b || "";
-    var W = NT.WIDTH || 10, HH = NT.HEIGHT || 20;
-    if (b.length !== W * HH || !NT.SHAPES || !NT.SHAPES[pi]) return null;
-    var shape = rotateShapeJS(NT.SHAPES[pi], d.r || 0);
-    var px = d.x || 0, py = d.y || 0, gy = py;
-    while (true) {
-      var nyBase = gy + 1, blocked = false;
-      for (var r = 0; r < shape.length && !blocked; r++) {
-        for (var c = 0; c < shape[r].length; c++) {
-          if (!shape[r][c]) continue;
-          var nx = px + c, ny = nyBase + r;
-          if (nx < 0 || nx >= W || ny >= HH) { blocked = true; break; }
-          if (ny >= 0 && b[ny * W + nx] !== "0") { blocked = true; break; }
-        }
-      }
-      if (blocked) break;
-      gy = nyBase;
-      if (gy > HH) break;
-    }
-    return gy !== py ? gy : null;
-  }
-
-  function formatRateJS(d) {
-    var el = (d && d.el) || 0;
-    if (el < 3) return { pps: "--", apm: "--" };
-    return { pps: ((d.pc || 0) / el).toFixed(2), apm: (((d.atk || 0) * 60) / el).toFixed(1) };
-  }
-
-  function drawMiniPieceJS(ctx, pi, x, y, w, h, colors) {
-    if (!(pi >= 0 && pi < 7) || !NT.SHAPES || !NT.SHAPES[pi]) return;
-    var shape = NT.SHAPES[pi];
-    var rows = shape.length, cols = shape[0].length;
-    var cs = Math.max(2, Math.floor(Math.min((w - 4) / cols, (h - 4) / rows)));
-    var ox = x + (w - cols * cs) / 2, oy = y + (h - rows * cs) / 2;
-    ctx.fillStyle = (colors && colors[pi]) || "#38e8ff";
-    for (var r = 0; r < rows; r++) {
-      for (var c = 0; c < cols; c++) {
-        if (shape[r][c]) ctx.fillRect(ox + c * cs + 0.5, oy + r * cs + 0.5, Math.max(1, cs - 1), Math.max(1, cs - 1));
-      }
-    }
-  }
-
-  function drawStageBoardCard(ctx, nick, bx, by, bw, bh, th, detailed, fast, nowMs) {
-    var d = st.specBoards[nick] || null;
-    var dead = st.deadIds.has(nick);
-    var isP = d ? (d.k === "p") : (st.matchKinds[nick] === "p");
-    var W = isP ? 6 : (NT.WIDTH || 10);
-    var HH = isP ? 12 : (NT.HEIGHT || 20);
-    var danger = !dead && boardInDanger(d);
-    var hit = (nowMs - (st.specHitFlash[nick] || 0)) < 350;
-    var colors = (th && th.COLORS) || ["#00f0f0", "#f0f000", "#a000f0", "#00f000", "#f00000", "#0000f0", "#f0a000"];
-
-    ctx.fillStyle = (th && th.C_PANEL) || "#12182b";
-    ctx.fillRect(bx, by, bw, bh);
-    ctx.strokeStyle = (danger || hit) ? "#ff4757" : (dead ? "#48526e" : ((th && th.C_CYAN) || "#38e8ff"));
-    ctx.lineWidth = (danger || hit) ? 2 : 1;
-    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-
-    var hdrH = detailed ? Math.max(18, Math.min(26, Math.floor(bh * 0.08))) : Math.max(15, Math.min(20, Math.floor(bh * 0.13)));
-    var ftrH = detailed ? Math.max(18, Math.min(24, Math.floor(bh * 0.08))) : Math.max(14, Math.min(18, Math.floor(bh * 0.11)));
-    var sideW = (detailed && !isP && bw >= 180) ? Math.max(26, Math.min(48, Math.floor(bw * 0.17))) : 0;
-    var gbW = Math.max(4, Math.min(7, Math.floor(bw * 0.025)));
-
-    // Header
-    var rk = st.elimRank[nick];
-    var nameTxt = (nick || "-") + (dead ? (rk ? (" #" + rk) : " 💀") : "");
-    ctx.fillStyle = dead ? "#8a96b8" : ((th && th.C_TEXT) || "#e8eefc");
-    ctx.font = "700 " + Math.max(9, Math.min(12, Math.floor(hdrH * 0.55))) + "px sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(nameTxt.slice(0, 14), bx + 6, by + hdrH / 2);
-    if (d) {
-      ctx.fillStyle = dead ? "#8a96b8" : ((th && th.C_CYAN) || "#38e8ff");
-      ctx.textAlign = "right";
-      ctx.fillText(d.ln + "L", bx + bw - 6, by + hdrH / 2);
-    }
-
-    var availW = Math.max(18, bw - sideW * 2 - gbW - 12);
-    var availH = Math.max(18, bh - hdrH - ftrH - 6);
-    var cell = Math.max(3, Math.floor(Math.min(availW / W, availH / HH)));
-    var pbw = cell * W, pbh = cell * HH;
-    var ox = bx + (bw - pbw) / 2;
-    var oy = by + hdrH + (availH - pbh) / 2;
-
-    st.specBoardBoxes[nick] = [ox, oy, ox + pbw, oy + pbh];
-    st.specCardRects.push({ x1: bx, y1: by, x2: bx + bw, y2: by + bh, nick: nick });
-
-    // Board BG + Opp BG
-    ctx.fillStyle = (th && th.C_BG) || "#0a0e1a";
-    ctx.fillRect(ox, oy, pbw, pbh);
-    if (detailed && !fast && settings.bg_opts && settings.bg_opts.show_opp_bg && st.specBgImgs[nick]) {
-      try {
-        ctx.save();
-        ctx.globalAlpha = dead ? 0.25 : 0.45;
-        ctx.drawImage(st.specBgImgs[nick], ox, oy, pbw, pbh);
-        ctx.restore();
-      } catch (e) {}
-    }
-
-    // Ghost piece (detailed Tetris only, y=-1 safe)
-    if (d && detailed && !fast && !dead && !isP) {
-      var gy = calcGhostY(d);
-      if (gy !== null && NT.SHAPES && NT.SHAPES[d.pi]) {
-        var gShape = rotateShapeJS(NT.SHAPES[d.pi], d.r || 0);
-        ctx.strokeStyle = colors[d.pi] || "#ffffff";
-        ctx.globalAlpha = 0.4;
-        ctx.lineWidth = 1;
-        for (var gr = 0; gr < gShape.length; gr++) {
-          for (var gc = 0; gc < gShape[gr].length; gc++) {
-            var yy = gy + gr;
-            if (gShape[gr][gc] && yy >= 0) {
-              ctx.strokeRect(ox + (d.x + gc) * cell + 1, oy + yy * cell + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
-            }
-          }
-        }
-        ctx.globalAlpha = 1;
-      }
-    }
-
-    // Cells + active piece
-    if (d) {
-      ctx.save();
-      if (dead) ctx.globalAlpha = 0.45;
-      if (isP) {
-        var vis = d.b.slice(6);
-        for (var i = 0; i < vis.length; i++) {
-          var pv = vis.charCodeAt(i) - 48;
-          if (!pv) continue;
-          var vy = Math.floor(i / 6), vx = i % 6;
-          ctx.fillStyle = PUYO_PALETTE[pv] || "#9aa3b8";
-          ctx.beginPath();
-          ctx.arc(ox + (vx + 0.5) * cell, oy + (vy + 0.5) * cell, Math.max(1.5, cell * 0.42), 0, Math.PI * 2);
-          ctx.fill();
-        }
-        if (d.pi >= 11 && d.pi <= 44 && !dead) {
-          var pc = Math.floor(d.pi / 10), cc = d.pi % 10;
-          var dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-          var dr = dirs[((d.r || 0) % 4 + 4) % 4];
-          [[d.x, d.y, pc], [d.x + dr[0], d.y + dr[1], cc]].forEach(function (pt) {
-            var pvy = pt[1] - 1;
-            if (pt[0] >= 0 && pt[0] < 6 && pvy >= 0 && pvy < 12 && PUYO_PALETTE[pt[2]]) {
-              ctx.fillStyle = PUYO_PALETTE[pt[2]];
-              ctx.beginPath();
-              ctx.arc(ox + (pt[0] + 0.5) * cell, oy + (pvy + 0.5) * cell, Math.max(1.5, cell * 0.42), 0, Math.PI * 2);
-              ctx.fill();
-            }
-          });
-        }
-      } else {
-        for (var j = 0; j < d.b.length; j++) {
-          var v = d.b.charCodeAt(j) - 48;
-          if (!v) continue;
-          var ty = Math.floor(j / W), tx = j % W;
-          ctx.fillStyle = v === 8 ? "#6c7486" : (colors[v - 1] || "#38e8ff");
-          ctx.fillRect(ox + tx * cell + (fast ? 0 : 0.5), oy + ty * cell + (fast ? 0 : 0.5),
-            fast ? cell : Math.max(1, cell - 1), fast ? cell : Math.max(1, cell - 1));
-        }
-        if (d.pi >= 0 && d.pi < 7 && !dead && NT.SHAPES && NT.SHAPES[d.pi]) {
-          var shape = rotateShapeJS(NT.SHAPES[d.pi], d.r || 0);
-          ctx.fillStyle = colors[d.pi] || "#ffffff";
-          for (var sr = 0; sr < shape.length; sr++) {
-            for (var sc = 0; sc < shape[sr].length; sc++) {
-              var ay = d.y + sr;
-              if (shape[sr][sc] && ay >= 0) {
-                ctx.fillRect(ox + (d.x + sc) * cell + 0.5, oy + ay * cell + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1));
-              }
-            }
-          }
-        }
-      }
-      ctx.restore();
-    } else {
-      ctx.fillStyle = "#6c7486";
-      ctx.font = "600 10px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("대기 중...", ox + pbw / 2, oy + pbh / 2);
-    }
-
-    // Garbage bar
-    var gx = ox - gbW - 2;
-    ctx.fillStyle = "#1b1f2e";
-    ctx.fillRect(gx, oy, gbW, pbh);
-    if (d && d.inc > 0 && !dead) {
-      var gh = Math.min(pbh, pbh * (Math.min(d.inc, HH) / HH));
-      ctx.fillStyle = d.inc >= 6 ? "#ff3b3b" : "#ff8c42";
-      ctx.fillRect(gx, oy + pbh - gh, gbW, gh);
-    }
-
-    // HOLD & NEXT(3)
-    if (sideW >= 26) {
-      var hx = Math.max(bx + 3, gx - sideW - 3);
-      var hw = Math.min(sideW, Math.max(20, gx - hx - 2));
-      var hh = Math.min(hw + 12, Math.floor(pbh * 0.28));
-      ctx.fillStyle = "#0a0e1a";
-      ctx.fillRect(hx, oy, hw, hh);
-      ctx.strokeStyle = "#232c47";
-      ctx.strokeRect(hx + 0.5, oy + 0.5, hw - 1, hh - 1);
-      ctx.fillStyle = "#8a96b8";
-      ctx.font = "700 7px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("HOLD", hx + hw / 2, oy + 6);
-      if (d && d.h >= 0) drawMiniPieceJS(ctx, d.h, hx, oy + 10, hw, hh - 10, colors);
-
-      var nxX = ox + pbw + 4;
-      var nw = Math.min(sideW, Math.max(20, bx + bw - nxX - 3));
-      var nh = Math.min(Math.floor(pbh * 0.58), nw * 3 + 14);
-      ctx.fillStyle = "#0a0e1a";
-      ctx.fillRect(nxX, oy, nw, nh);
-      ctx.strokeStyle = "#232c47";
-      ctx.strokeRect(nxX + 0.5, oy + 0.5, nw - 1, nh - 1);
-      ctx.fillStyle = "#8a96b8";
-      ctx.fillText("NEXT", nxX + nw / 2, oy + 6);
-      var q = (d && Array.isArray(d.nx)) ? d.nx : [];
-      var slotH = Math.max(10, (nh - 12) / 3);
-      for (var qi = 0; qi < Math.min(3, q.length); qi++) {
-        drawMiniPieceJS(ctx, q[qi], nxX, oy + 10 + qi * slotH, nw, slotH, colors);
-      }
-    }
-
-    // Callout badge
-    if (d && !dead) {
-      var badges = [];
-      if (d.evt) badges.push(d.evt);
-      if ((d.cmb || 0) >= 2) badges.push(d.cmb + " CMB");
-      if ((d.b2b || 0) >= 2) badges.push("B2B x" + d.b2b);
-      if (badges.length) {
-        ctx.fillStyle = "rgba(17,22,36,0.88)";
-        ctx.fillRect(ox + 2, oy + 3, pbw - 4, 16);
-        ctx.strokeStyle = "#ffca3a";
-        ctx.strokeRect(ox + 2.5, oy + 3.5, pbw - 5, 15);
-        ctx.fillStyle = "#ffca3a";
-        ctx.font = "700 9px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(badges.slice(0, 2).join(" · "), ox + pbw / 2, oy + 11);
-      }
-    }
-
-    // KO overlay
-    if (dead) {
-      ctx.fillStyle = "rgba(20,9,13,0.82)";
-      ctx.fillRect(ox, oy + pbh * 0.38, pbw, pbh * 0.24);
-      ctx.strokeStyle = "#ff4757";
-      ctx.strokeRect(ox + 0.5, oy + pbh * 0.38, pbw - 1, pbh * 0.24);
-      ctx.fillStyle = "#ff5c6c";
-      ctx.font = "800 " + Math.max(10, Math.min(18, Math.floor(pbw * 0.16))) + "px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(rk ? ("KO #" + rk) : "KO", ox + pbw / 2, oy + pbh / 2);
-    }
-
-    // Footer PPS / APM
-    var rate = formatRateJS(d);
-    ctx.fillStyle = dead ? "#8a96b8" : ((th && th.C_TEXT) || "#e8eefc");
-    ctx.font = "700 " + Math.max(8, Math.min(10, Math.floor(ftrH * 0.5))) + "px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(detailed ? ("PPS " + rate.pps + " · APM " + rate.apm) : ("PPS " + rate.pps), bx + bw / 2, by + bh - ftrH / 2);
-  }
-
-  function drawSpecStage() {
-    var cv = doc.getElementById("specStageCv");
-    if (!cv) return false;
-    var wrap = cv.parentElement;
-    var W = Math.max(280, (wrap && wrap.clientWidth) || global.innerWidth || 360);
-    var Hh = Math.max(240, (wrap && wrap.clientHeight) || (global.innerHeight - 90) || 480);
-    var dpr = Math.min(2, global.devicePixelRatio || 1);
-    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hh * dpr)) {
-      cv.width = Math.round(W * dpr);
-      cv.height = Math.round(Hh * dpr);
-    }
-    var ctx = cv.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    var th = UI.theme || {};
-    var nowMs = Date.now();
-    ctx.fillStyle = th.C_BG || "#0a0e1a";
-    ctx.fillRect(0, 0, W, Hh);
-
-    // Update top bar labels
-    var elTitle = doc.getElementById("ssTitle");
-    var elAlive = doc.getElementById("ssAlive");
-    var elView = doc.getElementById("ssViewBtn");
-    var elAuto = doc.getElementById("ssAutoBtn");
-    var mode = effectiveSpecView();
-    if (elTitle) {
-      if (st.matchResult) elTitle.textContent = "🏆 우승: " + (st.matchResult.winner || "없음");
-      else if (!st.spectator) elTitle.textContent = "💀 탈락 관전";
-      else elTitle.textContent = "● LIVE SPECTATE";
-    }
-    if (elAlive) elAlive.textContent = "ALIVE " + st.aliveNow + "/" + st.matchIds.length;
-    if (elView) elView.textContent = mode === "vs" ? "1v1" : (mode === "focus" ? "FOCUS" : ("GRID " + (st.specPage + 1) + "/" + gridPages()));
-    if (elAuto) {
-      elAuto.textContent = st.specAutoCam ? "AUTO ON" : "AUTO";
-      elAuto.classList.toggle("on", !!st.specAutoCam);
-    }
-
-    st.specBoardBoxes = {};
-    st.specCardRects = [];
-    var pad = 8, sw = W - pad * 2, sh = Hh - pad * 2;
-    var order = gridOrder();
-    if (!order.length) {
-      ctx.fillStyle = "#8a96b8";
-      ctx.font = "700 13px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("관전할 플레이어가 없어요.", W / 2, Hh / 2);
-    } else if (mode === "vs") {
-      var pair = order.slice(0, 2);
-      var gap = pair.length === 2 ? 20 : 0;
-      var cw = (sw - gap) / pair.length;
-      for (var vi = 0; vi < pair.length; vi++) {
-        drawStageBoardCard(ctx, pair[vi], pad + vi * (cw + gap), pad, cw, sh, th, true, false, nowMs);
-      }
-      if (pair.length === 2) {
-        ctx.fillStyle = "#ffca3a";
-        ctx.font = "800 14px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("VS", pad + cw + gap / 2, pad + sh / 2);
-      }
-    } else if (mode === "focus") {
-      ensureFocusTarget();
-      var others = order.filter(function (p) { return p !== st.specTarget; }).slice(0, 4);
-      var landscape = W >= Hh;
-      if (landscape && others.length) {
-        var stripW = Math.min(150, Math.max(100, Math.floor(sw * 0.26)));
-        var mainW = sw - stripW - 8;
-        drawStageBoardCard(ctx, st.specTarget, pad, pad, mainW, sh, th, true, false, nowMs);
-        var ch = (sh - 6 * (others.length - 1)) / others.length;
-        for (var fi = 0; fi < others.length; fi++) {
-          drawStageBoardCard(ctx, others[fi], pad + mainW + 8, pad + fi * (ch + 6), stripW, ch, th, false, true, nowMs);
-        }
-      } else if (others.length) {
-        var stripH = Math.min(130, Math.max(88, Math.floor(sh * 0.24)));
-        var mainH = sh - stripH - 8;
-        drawStageBoardCard(ctx, st.specTarget, pad, pad, sw, mainH, th, true, false, nowMs);
-        var mcw = (sw - 6 * (others.length - 1)) / others.length;
-        for (var pi = 0; pi < others.length; pi++) {
-          drawStageBoardCard(ctx, others[pi], pad + pi * (mcw + 6), pad + mainH + 8, mcw, stripH, th, false, true, nowMs);
-        }
-      } else {
-        drawStageBoardCard(ctx, st.specTarget, pad, pad, sw, sh, th, true, false, nowMs);
-      }
-    } else {
-      var pageIds = gridPageIds();
-      var fastMode = order.length >= 5;
-      var cols = (W >= Hh) ? (pageIds.length <= 2 ? 2 : 3) : 2;
-      var rows = Math.max(1, Math.ceil(pageIds.length / cols));
-      var gGap = 6;
-      var gcw = (sw - gGap * (cols - 1)) / cols;
-      var gch = (sh - gGap * (rows - 1)) / rows;
-      for (var gi = 0; gi < pageIds.length; gi++) {
-        var gr = Math.floor(gi / cols), gc = gi % cols;
-        drawStageBoardCard(ctx, pageIds[gi], pad + gc * (gcw + gGap), pad + gr * (gch + gGap),
-          gcw, gch, th, !fastMode, fastMode, nowMs);
-      }
-    }
-
-    // Prune & draw beams, kill feed, floating emotes
-    st.specBeams = st.specBeams.filter(function (b) { return (nowMs - b.t0) <= 550; });
-    st.specKillFeed = st.specKillFeed.filter(function (k) { return (nowMs - k.ts) <= 6000; });
-    st.specFloatEmotes = st.specFloatEmotes.filter(function (e) { return (nowMs - e.ts) <= 4000; });
-
-    st.specBeams.forEach(function (b) {
-      var sb = st.specBoardBoxes[b.src], db = st.specBoardBoxes[b.dst];
-      if (!sb || !db) return;
-      var t = Math.min(1, (nowMs - b.t0) / 550);
-      var x0 = (sb[0] + sb[2]) / 2, y0 = (sb[1] + sb[3]) / 2;
-      var x2 = (db[0] + db[2]) / 2, y2 = (db[1] + db[3]) / 2;
-      var cx = (x0 + x2) / 2, cy = Math.min(y0, y2) - 42;
-      var u = 1 - t;
-      var hx = u * u * x0 + 2 * u * t * cx + t * t * x2;
-      var hy = u * u * y0 + 2 * u * t * cy + t * t * y2;
-      var tTail = Math.max(0, t - 0.25), ut = 1 - tTail;
-      var tx = ut * ut * x0 + 2 * ut * tTail * cx + tTail * tTail * x2;
-      var ty = ut * ut * y0 + 2 * ut * tTail * cy + tTail * tTail * y2;
-      var bCol = b.n >= 4 ? "#ff4757" : "#ffca3a";
-      ctx.strokeStyle = bCol;
-      ctx.lineWidth = Math.max(3, Math.min(7, b.n + 2));
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(hx, hy, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = bCol;
-      ctx.font = "800 10px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("+" + b.n, hx, hy - 12);
-    });
-
-    // Kill feed (top-right)
-    var fy = 10;
-    st.specKillFeed.slice(-3).forEach(function (kf) {
-      ctx.fillStyle = "rgba(22,18,29,0.88)";
-      ctx.fillRect(W - 196, fy, 188, 20);
-      ctx.strokeStyle = "#ff5c6c";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(W - 195.5, fy + 0.5, 187, 19);
-      ctx.fillStyle = "#ffd6dc";
-      ctx.font = "700 10px sans-serif";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "middle";
-      ctx.fillText(kf.text.slice(0, 26), W - 14, fy + 10);
-      fy += 24;
-    });
-
-    // Floating emotes (bottom-left)
-    var ey = Hh - 24;
-    st.specFloatEmotes.slice(-3).forEach(function (fe) {
-      var lift = Math.floor((nowMs - fe.ts) / 140);
-      ctx.fillStyle = "rgba(20,32,51,0.88)";
-      ctx.fillRect(10, ey - lift - 10, Math.min(W - 20, 210), 20);
-      ctx.strokeStyle = "#4dd0e1";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(10.5, ey - lift - 9.5, Math.min(W - 20, 210) - 1, 19);
-      ctx.fillStyle = "#e8f8ff";
-      ctx.font = "700 10px sans-serif";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText((fe.nick + ": " + fe.text).slice(0, 26), 16, ey - lift);
-      ey -= 24;
-    });
-
-    // Winner banner for non-participant spectators (4s before returning to waiting)
-    if (st.matchResult && st.spectator) {
-      ctx.fillStyle = "rgba(10,14,26,0.85)";
-      ctx.fillRect(W * 0.12, Hh * 0.38, W * 0.76, 74);
-      ctx.strokeStyle = "#ffca3a";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(W * 0.12, Hh * 0.38, W * 0.76, 74);
-      ctx.fillStyle = "#ffca3a";
-      ctx.font = "800 18px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("🏆 우승: " + (st.matchResult.winner || "없음"), W / 2, Hh * 0.38 + 26);
-      ctx.fillStyle = "#e8eefc";
-      ctx.font = "600 11px sans-serif";
-      ctx.fillText("잠시 후 대기실로 돌아가요...", W / 2, Hh * 0.38 + 52);
-    }
-
-    return !!(st.specBeams.length || st.specKillFeed.length || st.specFloatEmotes.length);
-  }
-
-  // Bind #specStage controls
-  (function bindSpecStageControls() {
-    var vBtn = doc.getElementById("ssViewBtn");
-    var aBtn = doc.getElementById("ssAutoBtn");
-    var pBtn = doc.getElementById("ssPrevBtn");
-    var nBtn = doc.getElementById("ssNextBtn");
-    var lBtn = doc.getElementById("ssLeaveBtn");
-    var cv = doc.getElementById("specStageCv");
-    var emBar = doc.getElementById("ssEmotes");
-    if (vBtn) vBtn.addEventListener("click", toggleSpecView);
-    if (aBtn) aBtn.addEventListener("click", function () { st.specAutoCam = !st.specAutoCam; markSpecStageDirty(); });
-    if (pBtn) pBtn.addEventListener("click", function () { stepSpecStage(-1); });
-    if (nBtn) nBtn.addEventListener("click", function () { stepSpecStage(1); });
-    if (lBtn) lBtn.addEventListener("click", function () { leaveMatch(); UI.goMenu(); });
-    if (emBar) {
-      QUICK_EMOTES.forEach(function (em) {
-        var b = mk("button", "", em, emBar);
-        b.addEventListener("click", function () { net.sendChat(em, true); });
-      });
-    }
-    var cToggle = doc.getElementById("ssChatToggle");
-    var cBody = doc.getElementById("ssChatBody");
-    var cIn = doc.getElementById("ssChatIn");
-    var cCnt = doc.getElementById("ssChatCnt");
-    var cSend = doc.getElementById("ssChatSend");
-    var cUnread = doc.getElementById("ssChatUnread");
-    function updateChatCnt() {
-      if (!cIn || !cCnt) return;
-      var chars = Array.from(cIn.value);
-      if (chars.length > 100) {
-        cIn.value = chars.slice(0, 100).join("");
-        chars = chars.slice(0, 100);
-      }
-      cCnt.textContent = chars.length + "/100";
-      cCnt.classList.toggle("warn", chars.length >= 90);
-    }
-    function doSendSpecChat() {
-      if (!cIn) return;
-      var txt = Array.from(cIn.value.trim()).slice(0, 100).join("");
-      if (txt && net.connected) {
-        if (net.sendChat(txt, false)) {
-          cIn.value = "";
-          updateChatCnt();
-        }
-      }
-      cIn.blur();
-    }
-    if (cToggle && cBody) {
-      cToggle.addEventListener("click", function () {
-        specChatOpen = !specChatOpen;
-        cBody.style.display = specChatOpen ? "" : "none";
-        if (specChatOpen) {
-          specChatUnread = 0;
-          if (cUnread) cUnread.style.display = "none";
-        } else if (cIn) {
-          cIn.blur();
-        }
-        markSpecStageDirty();
-      });
-    }
-    if (cIn) {
-      cIn.addEventListener("input", updateChatCnt);
-      cIn.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cIn.blur(); }
-        else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); doSendSpecChat(); }
-      });
-    }
-    if (cSend) cSend.addEventListener("click", doSendSpecChat);
-    if (cv) {
-      cv.addEventListener("pointerdown", function (e) {
-        if (!specStageActive()) return;
-        var rect = cv.getBoundingClientRect();
-        var x = e.clientX - rect.left, y = e.clientY - rect.top;
-        for (var i = 0; i < st.specCardRects.length; i++) {
-          var rc = st.specCardRects[i];
-          if (x >= rc.x1 && x <= rc.x2 && y >= rc.y1 && y <= rc.y2) {
-            st.specTarget = rc.nick;
-            st.specView = "focus";
-            updateSpecWatch();
-            markSpecStageDirty();
-            return;
-          }
-        }
-      });
-    }
-    global.addEventListener("resize", function () {
-      if (st.stageOpen && specStageActive()) markSpecStageDirty();
-    });
-  })();
 
   UI.onLeaveSpecStage = hideSpecStage;
 

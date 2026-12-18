@@ -86,7 +86,7 @@
   <h1 class="title cyan">NEON</h1>
   <h1 class="title pink">TETRIS</h1>
   <div class="sub best" id="menuBest">BEST 0 | SPRINT -- | 🏆 0/0</div>
-  <div class="sub" id="menuSub">v5.11.0</div>
+  <div class="sub" id="menuSub">v6.0.0</div>
   <div class="menuBtns">
     <button class="btn" id="mClassic">일반 모드</button>
     <button class="btn pink" id="mLevel">레벨업 모드: ON</button>
@@ -94,6 +94,8 @@
     <button class="btn" id="mCheese">🧀 치즈 레이스 (18줄)</button>
     <button class="btn" id="mUltra">⏱ 2분 울트라</button>
     <button class="btn" id="mPuyo">🟢 뿌요뿌요 (싱글)</button>
+    <button class="btn" id="mSwap">🔄 스왑 모드 (테트리스↔뿌요)</button>
+    <button class="btn" id="mFusion">🧬 퓨전 모드 (테트리스+뿌요)</button>
     <button class="btn" id="mStats">기록 및 통계</button>
     <button class="btn" id="mMulti">멀티플레이 (PC 크로스플레이)</button>
     <button class="btn" id="mAiVs">🤖 AI 대전 (오프라인)</button>
@@ -184,9 +186,11 @@
 </div>
 
 <input type="file" id="bgFile" accept="image/*" style="display:none">
-<div id="ver">v5.11.0</div>
+<div id="ver">v6.0.0</div>
 
 <script src="core_v5.8.js"></script>
+<script src="ai_tetris_v5.11.js"></script>
+<script src="runner_v5.11.js"></script>
 <script src="stores_v5.4.js"></script>
 <script src="themes_v5.4.js"></script>
 <script src="effects_v5.4.js"></script>
@@ -194,18 +198,37 @@
 <script src="calib_v5.4.js"></script>
 <script src="patchnotes_v5.10.js"></script>
 <script src="ui_pages_v5.8.js"></script>
+<script src="ui_layout_v5.11.js"></script>
+<script src="ui_renderer_v5.11.js"></script>
 <script src="ui_v5.8.js"></script>
 <script src="puyo_core_v5.9.js"></script>
 <script src="puyo_ui_v5.9.js"></script>
+<script src="swap_core_v5.12.js"></script>
+<script src="swap_ui_v5.12.js"></script>
+<script src="fusion_core_v5.12.js"></script>
+<script src="fusion_ui_v5.12.js"></script>
 <script src="replay_v5.4.js"></script>
+<script src="mqtt_client_v5.11.js"></script>
 <script src="net_v5.8.js"></script>
+<script src="multi_rules_v5.11.js"></script>
+<script src="spectate_stage_v5.11.js"></script>
 <script src="multi_v5.8.js"></script>
 <script>
 (function () {
   var loc = window.location;
   if ("serviceWorker" in navigator && (loc.protocol === "https:" || loc.hostname === "localhost" || loc.hostname === "127.0.0.1")) {
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("./sw.js").catch(function () {});
+      navigator.serviceWorker.register("./sw.js").then(function (reg) {
+        if (window.NT && window.NT.SwUpdate) {
+          window.NT.SwUpdate.attach(reg, navigator, loc, function (applyUpdate) {
+            var bar = document.getElementById("swUpdateBar");
+            var btn = document.getElementById("swReloadBtn");
+            if (!bar || !btn) return;
+            bar.style.display = "flex";
+            btn.onclick = applyUpdate;
+          });
+        }
+      }).catch(function () {});
     });
   }
   var deferredPrompt = null;
@@ -230,5 +253,6 @@
   });
 })();
 </script>
+<div id="swUpdateBar" style="display:none"><span>새 버전이 준비됐어요.</span><button id="swReloadBtn" type="button">새로고침</button></div>
 </body>
 </html>

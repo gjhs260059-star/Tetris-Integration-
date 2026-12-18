@@ -758,3 +758,50 @@ body.bg-screen .puyoPage { background: transparent; }
 .ssChatRow{display:flex;gap:6px}
 #ssChatIn{flex:1 1 auto;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid var(--grid);background:var(--bg);color:var(--text);font-size:13px;-webkit-user-select:text;user-select:text;touch-action:manipulation}
 #ssChatSend{flex:0 0 auto;padding:7px 12px;border-radius:8px;border:0;background:var(--cyan);color:var(--bg);font-size:12px;font-weight:800;cursor:pointer}
+
+/* Web/PWA PC desktop mode: hide touch controls when fine pointer or user disabled */
+#app.no-controls #controls { display: none; }
+
+/* PWA update available banner */
+#swUpdateBar {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  z-index: 9999; display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 12px;
+  background: rgba(20, 21, 31, 0.96); border: 1px solid var(--cyan);
+  color: var(--text); font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+}
+#swUpdateBar button {
+  background: var(--cyan); color: #14151F; border: none; border-radius: 8px;
+  padding: 6px 12px; font-weight: 800; font-size: 12px; cursor: pointer;
+}
+
+/* Swap & Fusion Mode overlays */
+#swapTop, #fusionTop {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  display: flex; align-items: stretch; justify-content: center;
+  gap: 8px; padding: 6px 8px 4px;
+}
+#swapBoardWrap, #fusionBoardWrap {
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 12, 24, 0.72); border-radius: 10px;
+}
+#swapSide, #fusionSide {
+  width: 126px; flex: 0 0 126px;
+  display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
+}
+#swapMini, #fusionMini {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+}
+#swapControls, #fusionControls {
+  display: flex; gap: 6px; padding: 4px 8px 10px; width: 100%;
+}
+.swapBarWrap {
+  width: 100%; height: 6px; background: rgba(255,255,255,0.12);
+  border-radius: 4px; overflow: hidden; margin-top: 4px;
+}
+#swapBarFill {
+  height: 100%; width: 100%;
+  background: linear-gradient(90deg, #ff4d6d, #ffd60a, #00f5ff);
+  transition: width 80ms linear;
+}

@@ -77,6 +77,8 @@
     wakeLock: true,
     leftHanded: false,
     btnScale: 1.0,
+    touchControls: "auto",
+    osNotify: false,
     hardDropGuard: true,
     swipeHardDrop: true,
     bg_opts: {
@@ -88,77 +90,13 @@
   };
   var rawSettings = {};
 
-  var DEFAULT_BG_OPTS = {
-    fit: "cover", scope: "board",
-    pos_x: 0.5, pos_y: 0.5,
-    zoom: 1.0, dim: 40,
-    share_bg: false, show_opp_bg: false
-  };
-
-  function isNum(v) { return typeof v === "number" && isFinite(v); }
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-
-  function sanitizeBgOpts(data) {
-    var out = Object.assign({}, DEFAULT_BG_OPTS);
-    if (!data || typeof data !== "object" || Array.isArray(data)) return out;
-    if (data.fit === "cover" || data.fit === "contain") out.fit = data.fit;
-    if (data.scope === "board" || data.scope === "screen") out.scope = data.scope;
-    if (isNum(data.pos_x)) out.pos_x = clamp(data.pos_x, 0, 1);
-    if (isNum(data.pos_y)) out.pos_y = clamp(data.pos_y, 0, 1);
-    if (isNum(data.zoom)) out.zoom = clamp(data.zoom, 1, 3);
-    if (isNum(data.dim)) out.dim = clamp(Math.round(data.dim), 0, 80);
-    if (typeof data.share_bg === "boolean") out.share_bg = data.share_bg;
-    if (typeof data.show_opp_bg === "boolean") out.show_opp_bg = data.show_opp_bg;
-    return out;
-  }
-
-  function computeBgRect(iw, ih, tw, th, opts) {
-    iw = Math.max(1, Number(iw) || 1);
-    ih = Math.max(1, Number(ih) || 1);
-    tw = Math.max(1, Number(tw) || 1);
-    th = Math.max(1, Number(th) || 1);
-    var o = opts || DEFAULT_BG_OPTS;
-    var fit = o.fit === "contain" ? "contain" : "cover";
-    var zoom = clamp(isNum(o.zoom) ? o.zoom : 1.0, 1, 3);
-    var px = clamp(isNum(o.pos_x) ? o.pos_x : 0.5, 0, 1);
-    var py = clamp(isNum(o.pos_y) ? o.pos_y : 0.5, 0, 1);
-    var base = fit === "cover" ? Math.max(tw / iw, th / ih) : Math.min(tw / iw, th / ih);
-    var dw = iw * base * zoom;
-    var dh = ih * base * zoom;
-    var dx = (tw - dw) * px;
-    var dy = (th - dh) * py;
-    return { dx: dx, dy: dy, dw: dw, dh: dh };
-  }
-
-  function applyBgDrag(opts, iw, ih, tw, th, deltaX, deltaY) {
-    var r = computeBgRect(iw, ih, tw, th, opts);
-    var rx = tw - r.dw, ry = th - r.dh;
-    if (Math.abs(rx) >= 1) opts.pos_x = clamp((isNum(opts.pos_x) ? opts.pos_x : 0.5) + deltaX / rx, 0, 1);
-    if (Math.abs(ry) >= 1) opts.pos_y = clamp((isNum(opts.pos_y) ? opts.pos_y : 0.5) + deltaY / ry, 0, 1);
-    return opts;
-  }
-
-  function renderBgCanvas(g, img, tw, th, opts, bgHex) {
-    var o = sanitizeBgOpts(opts);
-    g.fillStyle = bgHex || "#0F1016";
-    g.fillRect(0, 0, tw, th);
-    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    if (!iw || !ih) return;
-    var r = computeBgRect(iw, ih, tw, th, o);
-    g.drawImage(img, r.dx, r.dy, r.dw, r.dh);
-    if (o.dim > 0) {
-      g.fillStyle = "rgba(15,16,22," + (o.dim / 100) + ")";
-      g.fillRect(0, 0, tw, th);
-    }
-  }
-
-  NT.BG = {
-    DEFAULT_BG_OPTS: DEFAULT_BG_OPTS,
-    sanitizeBgOpts: sanitizeBgOpts,
-    computeBgRect: computeBgRect,
-    applyBgDrag: applyBgDrag,
-    renderBgCanvas: renderBgCanvas
-  };
+  var DEFAULT_BG_OPTS = NT.BG.DEFAULT_BG_OPTS;
+  var isNum = NT.Layout.isNum;
+  var clamp = NT.Layout.clamp;
+  var sanitizeBgOpts = NT.BG.sanitizeBgOpts;
+  var computeBgRect = NT.BG.computeBgRect;
+  var applyBgDrag = NT.BG.applyBgDrag;
+  var renderBgCanvas = NT.BG.renderBgCanvas;
 
   function loadSettings() {
     var data = store.get("settings", null);
@@ -193,6 +131,8 @@
       if (k in data) settings[k] = !!data[k];
     });
     if (isNum(data.btnScale)) settings.btnScale = (data.btnScale <= 0.92 ? 0.85 : (data.btnScale >= 1.08 ? 1.15 : 1.0));
+    settings.touchControls = NT.Layout.sanitizeTouchControls(data.touchControls);
+    if (typeof data.osNotify === "boolean") settings.osNotify = data.osNotify;
     [["bgm_volume", "bgm_volume"], ["sfx_volume", "sfx_volume"]].forEach(function (p) {
       var v = data[p[0]];
       if (isNum(v)) settings[p[1]] = clamp(Math.trunc(v), 0, 100);
@@ -228,6 +168,8 @@
       wakeLock: settings.wakeLock,
       leftHanded: settings.leftHanded,
       btnScale: settings.btnScale,
+      touchControls: settings.touchControls,
+      osNotify: !!settings.osNotify,
       hardDropGuard: settings.hardDropGuard,
       swipeHardDrop: settings.swipeHardDrop,
       bg_opts: sanitizeBgOpts(settings.bg_opts)
@@ -290,7 +232,11 @@
     if (topEl) topEl.classList.toggle("left-handed", !!settings.leftHanded);
     var vh = global.innerHeight || 640;
     var bs = (settings && settings.btnScale) || 1.0;
-    var ctlH = Math.round(clamp(vh * 0.11 * bs, 54, 132));
+    var isFine = false;
+    try { isFine = !!(global.matchMedia && global.matchMedia("(pointer: fine)").matches && (navigator.maxTouchPoints || 0) === 0); } catch (e) {}
+    var showCtl = NT.Layout.shouldShowControls((settings && settings.touchControls) || "auto", isFine);
+    if (el.app && el.app.classList) el.app.classList.toggle("no-controls", !showCtl);
+    var ctlH = NT.Layout.computeControlHeight(vh, bs, showCtl);
     doc.documentElement.style.setProperty("--ctl-h", ctlH + "px");
     if (el && el.top && el.board) layout();
   }
@@ -481,7 +427,7 @@
    "vTime", "vApm", "mini", "kBest", "kLevel", "bTarget", "bSurrender", "mMulti", "mAiVs", "mInstall", "specEmotes", "pauseTitle", "oWatch",
    "bHold", "bSoft", "bCcw", "bPause", "status", "controls", "bLeft", "bRot", "bRight",
    "pgMenu", "pgPause", "pgOver", "pgSettings", "pgView", "settingsBody", "viewBody", "vTitle", "vBack",
-   "menuSub", "menuBest", "mClassic", "mLevel", "mSprint", "mCheese", "mUltra", "mPuyo", "mStats", "mAch", "mTheme",
+   "menuSub", "menuBest", "mClassic", "mLevel", "mSprint", "mCheese", "mUltra", "mPuyo", "mSwap", "mFusion", "mStats", "mAch", "mTheme",
    "mSettings", "mNotes", "pResume", "pRestart", "pMenu", "pauseInfo", "oResult", "oReplay", "oAgain", "oMenu", "overInfo", "overTitle",
    "sBack", "bgFile"].forEach(function (id) { el[id] = $(id); });
 
@@ -518,240 +464,6 @@
   // ==========================================================
   // Drawing (draw_cell / draw_board / draw_mini_piece / draw_gameover)
   // ==========================================================
-  function drawCell(g, x1, y1, x2, y2, color) { T.drawCell(g, x1, y1, x2, y2, color, th, dpr); }
-
-  function drawGrid(g, c, color) {
-    g.strokeStyle = color;
-    g.lineWidth = 1;
-    g.beginPath();
-    for (var i = 1; i < W; i++) { g.moveTo(i * c + 0.5, 0); g.lineTo(i * c + 0.5, H * c); }
-    for (var j = 1; j < H; j++) { g.moveTo(0, j * c + 0.5); g.lineTo(W * c, j * c + 0.5); }
-    g.stroke();
-  }
-
-  function text(g, s, x, y, color, px, bold) {
-    g.font = (bold === false ? "" : "bold ") + Math.max(7, Math.trunc(px)) + "px Arial, sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillStyle = color;
-    g.fillText(s, x, y, W * cell - 8);
-  }
-
-  function drawGameOver(g) {
-    var c = cell, w = W * c, h = H * c, core = runner.core;
-    g.fillStyle = th.C_BG;
-    g.fillRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
-    g.strokeStyle = th.C_PINK;
-    g.lineWidth = 2;
-    g.strokeRect(c * 0.8, h * 0.22, w - c * 1.6, h * 0.56);
-    if (runner.mode === "multi") {
-      var mr = runner.match_result || null;
-      var won = !!(mr && mr.won);
-      text(g, won ? "VICTORY!" : "ELIMINATED", w / 2, h * 0.34, won ? th.C_CYAN : th.C_PINK, c * 0.65);
-      text(g, mr && mr.text ? mr.text : "결과 대기 중...", w / 2, h * 0.47, th.C_TEXT, c * 0.6);
-      text(g, "LINES " + core.lines + "   ATK " + core.stats.attack, w / 2, h * 0.58, th.C_TEXT, c * 0.42, false);
-      return;
-    }
-    if (runner.mode === "sprint") {
-      var done = core.finished;
-      text(g, done ? "SPRINT CLEAR!" : "FAILED", w / 2, h * 0.32, done ? th.C_CYAN : th.C_PINK, c * 0.65);
-      var t = lastSummary ? lastSummary.time_ms : runner.ms();
-      text(g, done ? NT.fmtTime(t) : Math.min(core.lines, SPRINT_LINES) + " / " + SPRINT_LINES,
-           w / 2, h * 0.43, th.C_TEXT, c * 0.8);
-      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
-      var best = sprint.best_ms();
-      text(g, best ? "BEST " + NT.fmtTime(best) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
-      return;
-    }
-    if (runner.mode === "cheese") {
-      var cdone = core.finished;
-      text(g, cdone ? "CHEESE CLEAR!" : "CHEESE FAILED", w / 2, h * 0.32, cdone ? th.C_CYAN : th.C_PINK, c * 0.65);
-      var ct = lastSummary ? lastSummary.time_ms : runner.ms();
-      text(g, cdone ? NT.fmtTime(ct) : "🧀 " + core.cheese_cleared + " / " + (NT.CHEESE_LINES || 18),
-           w / 2, h * 0.43, th.C_TEXT, c * 0.78);
-      text(g, "LINES " + core.lines + "   SCORE " + num(core.score), w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
-      var cbest = stats.totals("cheese").best_time_ms;
-      text(g, cbest ? "BEST " + NT.fmtTime(cbest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
-      return;
-    }
-    if (runner.mode === "ultra") {
-      var udone = core.finished;
-      text(g, udone ? "ULTRA FINISH!" : "ULTRA OVER", w / 2, h * 0.32, udone ? th.C_CYAN : th.C_PINK, c * 0.65);
-      text(g, num(core.score), w / 2, h * 0.43, th.C_TEXT, c * 0.8);
-      text(g, "LINES " + core.lines, w / 2, h * 0.55, th.C_TEXT, c * 0.42, false);
-      var ubest = stats.totals("ultra").best_score || 0;
-      text(g, ubest ? "BEST " + num(ubest) : "BEST --", w / 2, h * 0.64, th.C_PINK, c * 0.42);
-      return;
-    }
-    text(g, "GAME OVER", w / 2, h * 0.30, th.C_PINK, c * 0.7);
-    text(g, "TOP 5", w / 2, h * 0.38, th.C_CYAN, c * 0.45);
-    scores.scores.forEach(function (e, i) {
-      var hit = i === lastRank;
-      text(g, (i + 1) + ".  " + num(e.score), w / 2, h * (0.44 + 0.065 * i),
-           hit ? th.C_PINK : th.C_TEXT, c * 0.45, hit);
-    });
-  }
-
-  /** draw_board: background / grid / stack / line-clear flash / ghost / piece.
-   *  The live game and the replay (replay_v5.4.js) share it. anim = [rows, step] or null */
-  function drawBoardCore(g, core, c, anim, bg) {
-    if (bg === "screen") {
-      g.clearRect(0, 0, W * c, H * c);
-      g.fillStyle = "rgba(15,16,22,0.25)";
-      g.fillRect(0, 0, W * c, H * c);
-    } else {
-      g.fillStyle = th.C_BG;
-      g.fillRect(0, 0, W * c, H * c);
-      if (bg) g.drawImage(bg, 0, 0, W * c, H * c);
-    }
-    drawGrid(g, c, bg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
-    if (!core) return;
-
-    for (var y = 0; y < H; y++) {
-      var row = core.board[y];
-      for (var x = 0; x < W; x++) {
-        if (row[x]) drawCell(g, x * c + 1, y * c + 1, (x + 1) * c - 1, (y + 1) * c - 1, cellColor(row[x]));
-      }
-    }
-
-    if (anim) {
-      g.fillStyle = anim[1] % 2 ? "#FFFFFF" : th.C_CYAN;
-      anim[0].forEach(function (ry) {
-        for (var x = 0; x < W; x++) g.fillRect(x * c + 1, ry * c + 1, c - 2, c - 2);
-      });
-    }
-
-    if (core.active && !core.game_over) {
-      var color = th.COLORS[core.piece_index];
-      var gy = core.ghost_y();
-      var shape = core.shape, r, col;
-      if (gy !== core.y && core.show_ghost) {
-        g.save();
-        g.strokeStyle = color;
-        g.lineWidth = 2;
-        g.setLineDash([3, 3]);
-        for (r = 0; r < shape.length; r++) for (col = 0; col < shape[r].length; col++) {
-          if (shape[r][col] && gy + r >= 0) {
-            g.strokeRect((core.x + col) * c + 3, (gy + r) * c + 3, c - 6, c - 6);
-          }
-        }
-        g.restore();
-      }
-      for (r = 0; r < shape.length; r++) for (col = 0; col < shape[r].length; col++) {
-        if (shape[r][col] && core.y + r >= 0) {
-          var px = core.x + col, py = core.y + r;
-          drawCell(g, px * c + 1, py * c + 1, (px + 1) * c - 1, (py + 1) * c - 1, color);
-        }
-      }
-    }
-  }
-
-  /** incoming garbage gauge (multiplayer) */
-  function drawGauge(g, core, c) {
-    if (core.incoming > 0) {
-      var n = Math.min(core.incoming, H);
-      g.fillStyle = "#FF3B3B";
-      g.fillRect(W * c - 7, (H - n) * c, 5, n * c);
-      g.strokeStyle = "#FFB0B0";
-      g.strokeRect(W * c - 7 + 0.5, (H - n) * c + 0.5, 4, n * c - 1);
-      g.fillStyle = "#FF8080";
-      g.font = "bold " + Math.floor(c * 0.45) + "px Arial";
-      g.textAlign = "right";
-      g.textBaseline = "middle";
-      g.fillText(String(core.incoming), W * c - 10, (H - n) * c - 8);
-    }
-  }
-
-  /** spectator (joined mid-game, or a Puyo player knocked out): tetris.py draw_spectate —
-   *  the main board shows the watched player's board, never the GAME OVER / ELIMINATED card */
-  function spectating() { return !!(runner && runner.spectating); }
-  function drawSpectateMain(g) {
-    var c = cell, w = W * c;
-    paintSpec(g, c, c * 0.6);
-    var label = runner.spec_title || "👁 관전 중";
-    if (spec.name && !runner.spec_over) label += "  ·  " + spec.name;
-    g.fillStyle = "rgba(8,8,20,0.72)";
-    g.fillRect(0, 0, w, c * 1.1);
-    text(g, label, w / 2, c * 0.55, runner.spec_dead ? th.C_PINK : th.C_CYAN, c * 0.48);
-  }
-
-  function drawBoard() {
-    var g = ctx, c = cell, core = runner ? runner.core : null;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (spectating()) { drawSpectateMain(g); return; }
-    drawBoardCore(g, core, c, runner && runner.animating ? [runner.clearing, runner.anim_step] : null, bgCanvas);
-    if (!core) return;
-    drawGauge(g, core, c);
-
-    // overlays
-    if (ended()) { drawGameOver(g); return; }
-    var t = null, tcol = th.C_CYAN, size = 0.77;
-    if (runner.counting) { t = runner.count_text; size = 1.5; }
-    else if (runner.paused) t = "PAUSED";
-    else if (!runner.started) t = "READY";
-    if (t) {
-      g.font = "bold " + Math.floor(c * size) + "px Arial, sans-serif";
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.lineWidth = 4;
-      g.strokeStyle = th.C_BG;
-      g.strokeText(t, W * c / 2, H * c / 2);
-      g.fillStyle = tcol;
-      g.fillText(t, W * c / 2, H * c / 2);
-    }
-  }
-
-  function drawMini(g, index, w, h, y0, bs, dim) {
-    var shape = NT.TIGHT[index];
-    var color = dim ? "#444455" : th.COLORS[index];
-    var ox = Math.floor((w - shape[0].length * bs) / 2);
-    var oy = y0 + Math.floor((h - shape.length * bs) / 2);
-    for (var r = 0; r < shape.length; r++) for (var c = 0; c < shape[r].length; c++) {
-      if (shape[r][c]) {
-        var x1 = ox + c * bs, y1 = oy + r * bs;
-        drawCell(g, x1 + 1, y1 + 1, x1 + bs - 1, y1 + bs - 1, color);
-      }
-    }
-  }
-
-  function drawPreviews() {
-    var core = runner ? runner.core : null;
-    var nw = el.nextCv.width / dpr, nh = el.nextCv.height / dpr;
-    nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    nctx.clearRect(0, 0, nw, nh);
-    var hw = el.holdCv.width / dpr, hh = el.holdCv.height / dpr;
-    hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    hctx.clearRect(0, 0, hw, hh);
-    if (!core || spectating()) return;          // tetris.py: no NEXT / HOLD for a spectator
-    var slot = nh / NT.NEXT_COUNT;
-    core.queue.slice(0, NT.NEXT_COUNT).forEach(function (idx, i) {
-      drawMini(nctx, idx, nw, slot, Math.round(i * slot), mcell, false);
-    });
-    if (core.hold_index !== null) drawMini(hctx, core.hold_index, hw, hh, 0, mcell, core.hold_used);
-  }
-
-  // ---------------- effects layer ----------------
-  var fxLast = 0;
-  var FONT = "system-ui, -apple-system, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
-  function fxFrame(t) {
-    var active = fx.active();
-    var dt = fxLast ? (t - fxLast) / 1000 : 0;
-    fxLast = t;
-    if (active) fx.tick(dt);
-    if (screen !== "game") return;
-    if (active || fxShown) {
-      fctx.setTransform(1, 0, 0, 1, 0, 0);
-      fctx.clearRect(0, 0, el.fxCv.width, el.fxCv.height);
-      fxShown = false;
-      if (fx.active()) {
-        fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        fx.draw(fctx, cell, th, FONT);
-        fxShown = true;
-      }
-    }
-  }
-
-  // ---------------- spectate panel (stage 4 fills the data) ----------------
   var spec = {
     visible: false,
     data: null,          // parsed snapshot (NT.parseBoard) - score is never displayed
@@ -780,93 +492,35 @@
     draw: function () { drawSpec(); }
   };
 
-  function drawSpec() {
-    if (spectating()) dirty = true;             // the main board mirrors the watched player too
-    if (!spec.visible) return;
-    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    paintSpec(sctx, scell, 11);
-  }
-
-  /** paint the watched player's board (spec.data) into g at cell size c (side panel or main board) */
-  function paintSpec(g, c, fontPx) {
-    g.fillStyle = th.C_BG;
-    g.fillRect(0, 0, W * c, H * c);
-    var d = spec.data;
-    var hasOppBg = !!(settings.bg_opts && settings.bg_opts.show_opp_bg &&
-                      spec.bgImg && spec.bgImg.complete && spec.bgImg.naturalWidth > 0);
-    if (!d) {
-      if (hasOppBg) g.drawImage(spec.bgImg, 0, 0, W * c, H * c);
-      drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
-      g.fillStyle = th.C_CYAN;
-      g.font = "bold " + Math.round(fontPx) + "px " + getComputedStyle(doc.body).fontFamily;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillText("대기 중...", W * c / 2, H * c / 2);
-      return;
-    }
-    if (d.k === "p") {
-      var PW = 6, PH = 12;
-      var pc = Math.max(4, Math.floor(Math.min((W * c) / PW, (H * c) / PH)));
-      var ox = Math.floor((W * c - PW * pc) / 2), oy = Math.floor((H * c - PH * pc) / 2);
-      var PCOL = [null, "#FF3B5C", "#29D4FF", "#38E54D", "#FFD93D", "#9AA3B2"];
-      if (hasOppBg) g.drawImage(spec.bgImg, ox, oy, PW * pc, PH * pc);
-      g.strokeStyle = hasOppBg ? (th.C_GRID_IMG || th.C_GRID) : th.C_GRID;
-      g.lineWidth = 1;
-      for (var gx = 0; gx <= PW; gx++) { g.beginPath(); g.moveTo(ox + gx * pc, oy); g.lineTo(ox + gx * pc, oy + PH * pc); g.stroke(); }
-      for (var gy = 0; gy <= PH; gy++) { g.beginPath(); g.moveTo(ox, oy + gy * pc); g.lineTo(ox + PW * pc, oy + gy * pc); g.stroke(); }
-      function drawPuyoDot(px, py, colIdx) {
-        var col = PCOL[colIdx];
-        if (!col || py < 0 || py >= PH || px < 0 || px >= PW) return;
-        var cx = ox + px * pc + pc / 2, cy = oy + py * pc + pc / 2, rad = Math.max(2, pc * 0.42);
-        g.fillStyle = col;
-        g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.fill();
-        if (colIdx === 5) {
-          g.strokeStyle = "#E6E6FF"; g.lineWidth = 1; g.stroke();
-        }
-      }
-      var vis = d.b.slice(PW);
-      for (var pi2 = 0; pi2 < vis.length; pi2++) {
-        var pv = vis.charCodeAt(pi2) - 48;
-        if (pv > 0) drawPuyoDot(pi2 % PW, Math.floor(pi2 / PW), pv);
-      }
-      if (d.pi >= 11 && d.pi <= 44) {
-        var c1 = Math.floor(d.pi / 10), c2 = d.pi % 10;
-        var dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-        var dd = dirs[((d.r % 4) + 4) % 4];
-        drawPuyoDot(d.x, d.y - 1, c1);
-        drawPuyoDot(d.x + dd[0], d.y + dd[1] - 1, c2);
-      }
-      var incP = Math.max(0, Math.min(d.inc, 30));
-      if (incP) {
-        var barH = Math.max(3, Math.round((incP / 30) * PH * pc));
-        g.fillStyle = "#FF3B3B";
-        g.fillRect(ox + PW * pc - 4, oy + PH * pc - barH, 4, barH);
-      }
-      return;
-    }
-    if (hasOppBg) g.drawImage(spec.bgImg, 0, 0, W * c, H * c);
-    drawGrid(g, c, hasOppBg ? (th.C_GRID_IMG || "#4A4F73") : th.C_GRID);
-    for (var i = 0; i < d.b.length; i++) {
-      var v = d.b.charCodeAt(i) - 48;
-      if (v) {
-        var y = Math.floor(i / W), x = i % W;
-        drawCell(g, x * c + 1, y * c + 1, (x + 1) * c - 1, (y + 1) * c - 1, cellColor(v));
-      }
-    }
-    if (d.pi >= 0 && d.pi < 7) {
-      var shape = NT.SHAPES[d.pi].map(function (r) { return r.slice(); });
-      for (var k = 0; k < ((d.r % 4) + 4) % 4; k++) shape = NT.rotateCW(shape);
-      for (var r = 0; r < shape.length; r++) for (var col = 0; col < shape[r].length; col++) {
-        var yy = d.y + r;
-        if (shape[r][col] && yy >= 0) {
-          var xx = d.x + col;
-          drawCell(g, xx * c + 1, yy * c + 1, (xx + 1) * c - 1, (yy + 1) * c - 1, th.COLORS[d.pi]);
-        }
-      }
-    }
-    var n = Math.max(0, Math.min(d.inc, H));
-    if (n) { g.fillStyle = "#FF3B3B"; g.fillRect(W * c - 5, (H - n) * c, 4, n * c); }
-  }
+  var R = NT.createUIRenderer({
+    T: T, el: el, doc: doc,
+    ctx: ctx, nctx: nctx, hctx: hctx, fctx: fctx, sctx: sctx,
+    num: num, ended: ended, cellColor: cellColor,
+    scores: scores, sprint: sprint, stats: stats, fx: fx,
+    settings: settings, spec: spec, layout: layout,
+    getCell: function () { return cell; },
+    getMcell: function () { return mcell; },
+    getScell: function () { return scell; },
+    getDpr: function () { return dpr; },
+    getTh: function () { return th; },
+    getRunner: function () { return runner; },
+    getBgCanvas: function () { return bgCanvas; },
+    getFxShown: function () { return fxShown; },
+    setFxShown: function (v) { fxShown = v; },
+    getFxLastT: function () { return fxLastT; },
+    setFxLastT: function (v) { fxLastT = v; },
+    getFxRaf: function () { return fxRaf; },
+    setFxRaf: function (v) { fxRaf = v; },
+    getLastKey: function () { return lastKey; },
+    setLastKey: function (v) { lastKey = v; },
+    getScreen: function () { return screen; },
+    setDirty: function (v) { dirty = v; }
+  });
+  function drawCell(g, x1, y1, x2, y2, color) { return R.drawCell(g, x1, y1, x2, y2, color); }
+  function drawBoard() { return R.drawBoard(); }
+  function drawPreviews() { return R.drawPreviews(); }
+  function fxFrame(t) { return R.fxFrame(t); }
+  function drawSpec() { return R.drawSpec(); }
 
   function updateTimeLabel() {
     if (!runner) return;
@@ -944,33 +598,19 @@
     doc.documentElement.style.setProperty("--ctl-h", ctlH + "px");
 
     var tw = el.top.clientWidth, thh = el.top.clientHeight;
-    var gap = 8, border = 4;
-    var sideMin = clamp(tw * 0.3, 112, 240);
-    cell = Math.floor(Math.min((tw - gap - border - sideMin) / W, (thh - border) / H));
-    cell = Math.max(8, cell);
-    var bw = cell * W, bh = cell * H;
+    var lay = NT.Layout.computeBoardLayout({ tw: tw, thh: thh, W: W, H: H, specVisible: spec.visible });
+    cell = lay.cell;
+    var bw = lay.bw, bh = lay.bh;
     sizeCanvas(el.board, bw, bh);
     sizeCanvas(el.fxCv, bw, bh);
     fxShown = true;
 
-    var avail = tw - gap - border - bw;
-    var wide = tw > thh * 1.15 && avail > 260;
-    var sideW, colW, sideH;
+    var wide = lay.wide, sideW = lay.sideW, colW = lay.colW, sideH = lay.sideH;
     el.side.classList.toggle("wide", wide);
-    if (wide) {
-      var cols = spec.visible ? 3 : 2;
-      colW = Math.floor(clamp((avail - 6 * (cols - 1)) / cols, 100, 220));
-      sideW = colW * cols + 6 * (cols - 1);
-      sideH = thh;
-      doc.documentElement.style.setProperty("--colw", colW + "px");
-    } else {
-      sideW = Math.floor(clamp(avail, 80, Math.max(sideMin, cell * 6.5)));
-      colW = sideW;
-      sideH = spec.visible ? thh : bh + border;
-    }
+    if (wide) doc.documentElement.style.setProperty("--colw", colW + "px");
     el.side.style.width = sideW + "px";
     el.side.style.maxHeight = thh + "px";
-    var inner = colW - 12;                                // panel border + padding
+    var inner = lay.inner;                                // panel border + padding
 
     var m = Math.floor(Math.min(cell * 0.8, inner / 4.6));
     var s = Math.floor(Math.min((colW - 16) / W, (sideH - 50) / H));
@@ -1425,27 +1065,11 @@
   // ==========================================================
   // Keyboard (same default keys as tetris.py)
   // ==========================================================
-  function keysym(e) {
-    var code = e.code || "";
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (code === "Space" || e.key === " ") return "space";
-    if (code === "ShiftLeft") return "shift_l";
-    if (code === "ShiftRight") return "shift_r";
-    var k = e.key || "";
-    var map = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
-                Escape: "escape", Enter: "return", Tab: "tab", Shift: "shift_l" };
-    if (map[k]) return map[k];
-    return k.toLowerCase();
-  }
-
-  function actionOf(key) {
-    if (key === "shift_l" || key === "shift_r") return ACT.HOLD;
-    for (var a in settings.keys) if (settings.keys[a] === key) return a;
-    return null;
-  }
+  function keysym(e) { return NT.Layout.keysym(e); }
+  function actionOf(key) { return NT.Layout.actionOf(key, settings.keys, ACT); }
 
   function onKeyDown(e) {
+    if ((NT.SwapUI && NT.SwapUI.active()) || (NT.FusionUI && NT.FusionUI.active())) return;
     var ae = doc.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
     var key = keysym(e);
@@ -1597,6 +1221,15 @@
   // ==========================================================
   // Init
   // ==========================================================
+  var matchNotifier = NT.MatchNotify ? NT.MatchNotify.create(doc, global, global, function () { return !!(settings && settings.osNotify); }) : { notify: function () { return false; }, stop: function () {} };
+  var titleFlasher = { start: function (m) { return matchNotifier.notify(m); }, stop: function () { return matchNotifier.stop(); } };
+  if (global.addEventListener) {
+    global.addEventListener("focus", function () { titleFlasher.stop(); });
+  }
+  if (doc.addEventListener) {
+    doc.addEventListener("visibilitychange", function () { if (!doc.hidden) titleFlasher.stop(); });
+  }
+
   function init() {
     loadSettings();
     applyTheme();
@@ -1634,6 +1267,8 @@
     if (el.mCheese) el.mCheese.addEventListener("click", function () { startMode("cheese"); });
     if (el.mUltra) el.mUltra.addEventListener("click", function () { startMode("ultra"); });
     if (el.mPuyo) el.mPuyo.addEventListener("click", function () { if (NT.PuyoUI) NT.PuyoUI.startSingle(); });
+    if (el.mSwap) el.mSwap.addEventListener("click", function () { if (NT.SwapUI) NT.SwapUI.startSingle(); });
+    if (el.mFusion) el.mFusion.addEventListener("click", function () { if (NT.FusionUI) NT.FusionUI.startSingle(); });
     el.mLevel.addEventListener("click", function () { setLevelMode(!settings.level_mode); });
     el.mStats.addEventListener("click", function () { openStats("classic"); });
     el.mAch.addEventListener("click", openAchievements);
@@ -1735,7 +1370,21 @@
   }
 
   NT.UI = {
-    version: "5.11.0",
+    version: "6.0.0",
+    notifyMatchStart: function (msg) { return matchNotifier.notify(msg); },
+    requestOsNotify: function (cb) {
+      if (!global.Notification) { if (cb) cb("unsupported"); return; }
+      if (global.Notification.permission === "granted" || global.Notification.permission === "denied") {
+        if (cb) cb(global.Notification.permission);
+        return;
+      }
+      try {
+        var p = global.Notification.requestPermission();
+        if (p && typeof p.then === "function") p.then(function (r) { if (cb) cb(r); }).catch(function () { if (cb) cb("denied"); });
+        else if (cb) cb(global.Notification.permission);
+      } catch (e) { if (cb) cb("denied"); }
+    },
+    stopTitleFlash: function () { return titleFlasher.stop(); },
     themes: THEMES,
     applyTheme: function (name) { if (name !== undefined) setTheme(name); else applyTheme(); },
     get theme() { return th; },
