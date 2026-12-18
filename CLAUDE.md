@@ -1,4 +1,4 @@
-# CLAUDE.md — NEON TETRIS v6.1.0 AI Guardrails
+# CLAUDE.md — NEON TETRIS v6.1.1 AI Guardrails
 
 Follow `GEMINI.md` and `AGENTS.md` in the repository root strictly before editing any file:
 

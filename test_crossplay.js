@@ -562,7 +562,7 @@ async function scenario(label, mk) {
   let pyVer = hello.hello;
   async function pc(nick, ver) {
     // python side has one module-wide VERSION; set it before the JOIN is sent
-    const want = ver || "6.1.0";
+    const want = ver || "6.1.1";
     if (want !== pyVer) { await py.rpc({ op: "set_version", value: want }); pyVer = want; }
     return new PcPeer(py, nick).init();
   }
@@ -576,7 +576,7 @@ async function scenario(label, mk) {
   for (const [label, mk] of runs) {
     try {
       // python VERSION is global: negative joiners on the PC side are created right before their JOIN
-      restoreVer = async () => { if (pyVer !== "6.1.0") { await py.rpc({ op: "set_version", value: "6.1.0" }); pyVer = "6.1.0"; } };
+      restoreVer = async () => { if (pyVer !== "6.1.1") { await py.rpc({ op: "set_version", value: "6.1.1" }); pyVer = "6.1.1"; } };
       const r = await scenario(label, mk);
       console.log(`ok   - ${label} (${r.ms} ms)`);
       r.steps.forEach((s) => console.log("       · " + s));

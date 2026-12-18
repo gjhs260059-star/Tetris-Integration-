@@ -9,7 +9,7 @@ const REPO = path.resolve(__dirname, "..");
 
 test("All scripts in tetris_mobile_v5.8.html boot cleanly and bind menu & tab buttons", () => {
   const html = fs.readFileSync(path.join(REPO, "tetris_mobile_v5.8.html"), "utf8");
-  const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].map((m) => m[1].split("?")[0]);
   assert.ok(scripts.length >= 20);
 
   const byId = new Map();

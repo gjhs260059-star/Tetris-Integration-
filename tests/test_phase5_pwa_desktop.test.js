@@ -74,7 +74,7 @@ test("Phase 5: GEMINI.md documents Clean Architecture rules & SW precache covers
 
   const sw = fs.readFileSync(path.join(ROOT, "sw.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "tetris_mobile_v5.8.html"), "utf8");
-  const scriptSrcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+  const scriptSrcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1].split("?")[0]);
   assert.ok(scriptSrcs.length >= 15, "Expected all split JS modules in HTML");
   for (const s of scriptSrcs) {
     assert.ok(fs.existsSync(path.join(ROOT, s)), `HTML script missing on disk: ${s}`);

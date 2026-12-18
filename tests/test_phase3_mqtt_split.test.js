@@ -72,8 +72,8 @@ test("Phase 3: net_v5.8.js exports NetworkManager and depends on mqtt_client_v5.
 
 test("Phase 3: HTML script order and sw.js PRECACHE_URLS include mqtt_client_v5.11.js", () => {
   const html = fs.readFileSync(path.join(ROOT, "tetris_mobile_v5.8.html"), "utf8");
-  const iMqtt = html.indexOf('<script src="mqtt_client_v5.11.js"></script>');
-  const iNet = html.indexOf('<script src="net_v5.8.js"></script>');
+  const iMqtt = html.search(/<script src="mqtt_client_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iNet = html.search(/<script src="net_v5\.8\.js(\?[^"]*)?"><\/script>/);
   assert.ok(iMqtt > -1, "mqtt_client_v5.11.js script tag missing");
   assert.ok(iNet > iMqtt, "net_v5.8.js must load after mqtt_client_v5.11.js");
 

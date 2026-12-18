@@ -114,9 +114,9 @@ test("Phase 2: resolveTarget, nextTargetMode, and spectate selection/telemetry r
 test("Phase 2: spectate_stage_v5.11.js, HTML load order, and sw.js precache are synced", () => {
   assert.ok(fs.existsSync(path.join(ROOT, "spectate_stage_v5.11.js")), "spectate_stage_v5.11.js must exist");
   const html = fs.readFileSync(path.join(ROOT, "tetris_mobile_v5.8.html"), "utf8");
-  const iRules = html.indexOf('<script src="multi_rules_v5.11.js"></script>');
-  const iSpec = html.indexOf('<script src="spectate_stage_v5.11.js"></script>');
-  const iMulti = html.indexOf('<script src="multi_v5.8.js"></script>');
+  const iRules = html.search(/<script src="multi_rules_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iSpec = html.search(/<script src="spectate_stage_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iMulti = html.search(/<script src="multi_v5\.8\.js(\?[^"]*)?"><\/script>/);
 
   assert.ok(iRules > -1, "multi_rules_v5.11.js script tag missing");
   assert.ok(iSpec > iRules, "spectate_stage_v5.11.js must load after multi_rules_v5.11.js");

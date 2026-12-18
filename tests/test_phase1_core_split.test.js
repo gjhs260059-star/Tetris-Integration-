@@ -71,9 +71,9 @@ test("Phase 1: runner_v5.11.js loads cleanly on top of core_v5.8.js with zero DO
 
 test("Phase 1: HTML script order and sw.js PRECACHE_URLS include split modules", () => {
   const html = fs.readFileSync(path.join(ROOT, "tetris_mobile_v5.8.html"), "utf8");
-  const iCore = html.indexOf('<script src="core_v5.8.js"></script>');
-  const iAi = html.indexOf('<script src="ai_tetris_v5.11.js"></script>');
-  const iRun = html.indexOf('<script src="runner_v5.11.js"></script>');
+  const iCore = html.search(/<script src="core_v5\.8\.js(\?[^"]*)?"><\/script>/);
+  const iAi = html.search(/<script src="ai_tetris_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iRun = html.search(/<script src="runner_v5\.11\.js(\?[^"]*)?"><\/script>/);
 
   assert.ok(iCore > -1, "core_v5.8.js script tag missing");
   assert.ok(iAi > iCore, "ai_tetris_v5.11.js must load after core_v5.8.js");

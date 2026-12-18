@@ -65,9 +65,9 @@ test("Phase 4: NT.Layout computes tablet landscape/portrait & key mappings purel
 test("Phase 4: ui_renderer_v5.11.js, HTML load order, and sw.js precache are synced", () => {
   assert.ok(fs.existsSync(path.join(ROOT, "ui_renderer_v5.11.js")), "ui_renderer_v5.11.js must exist");
   const html = fs.readFileSync(path.join(ROOT, "tetris_mobile_v5.8.html"), "utf8");
-  const iLayout = html.indexOf('<script src="ui_layout_v5.11.js"></script>');
-  const iRend = html.indexOf('<script src="ui_renderer_v5.11.js"></script>');
-  const iUi = html.indexOf('<script src="ui_v5.8.js"></script>');
+  const iLayout = html.search(/<script src="ui_layout_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iRend = html.search(/<script src="ui_renderer_v5\.11\.js(\?[^"]*)?"><\/script>/);
+  const iUi = html.search(/<script src="ui_v5\.8\.js(\?[^"]*)?"><\/script>/);
 
   assert.ok(iLayout > -1, "ui_layout_v5.11.js script tag missing");
   assert.ok(iRend > iLayout, "ui_renderer_v5.11.js must load after ui_layout_v5.11.js");

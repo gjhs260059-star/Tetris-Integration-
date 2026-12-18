@@ -667,6 +667,21 @@
 
     var WEB_PATCH_NOTES = [
       {
+        version: "6.1.1",
+        date: "2026-12-18",
+        title: "부팅 ReferenceError 수정 · 전체 스크립트 캐시 버스팅",
+        sections: [
+          {
+            name: "수정",
+            items: [
+              "ui_v5.8.js / ui_renderer_v5.11.js 초기화 시 발생하던 ReferenceError(drawGrid · FONT · th) 수정으로 버튼/탭 클릭 무반응 문제 해결",
+              "tetris_mobile_v5.8.html의 로컬 JS 25개 및 CSS 전체에 ?v=6.1.1 캐시 버스팅 쿼리 적용, sw.js 캐시명 neontetris-mobile-v6.1.1 갱신",
+              "전체 부팅 및 버튼/탭 클릭 바인딩 회귀 테스트(tests/test_full_boot.test.js) 추가"
+            ]
+          }
+        ]
+      },
+      {
         version: "6.1.0",
         date: "2026-12-18",
         title: "3탭 시작 화면 · 스왑/퓨전 멀티플레이 · 멀티 AI 가드레일",
