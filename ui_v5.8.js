@@ -523,7 +523,7 @@
   function drawPreviews() { return R.drawPreviews(); }
   function fxFrame(t) { return R.fxFrame(t); }
   function drawSpec() { return R.drawSpec(); }
-  function spectating() { return !!(runner && runner.spectating); }
+  function spectating() { return R.spectating(); }
 
   function updateTimeLabel() {
     if (!runner) return;

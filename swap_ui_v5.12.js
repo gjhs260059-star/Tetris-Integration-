@@ -149,8 +149,8 @@
     function doHardDrop() {
       if (phase !== "play" || !swap || puyoFlashMs > 0) return;
       if (swap.active === "tetris") {
-        swap.tetris.hard_drop();
-        lockTetrisPiece();
+        var hdInfo = swap.tetris.hard_drop();
+        lockTetrisPiece(hdInfo);
       } else {
         while (swap.puyo.softDrop()) {}
         lockPuyoPair();
@@ -163,14 +163,14 @@
       if (swap.tetris.hold()) playSfx("hold");
     }
 
-    function lockTetrisPiece() {
+    function lockTetrisPiece(existingInfo) {
       if (!swap) return;
       var t = swap.tetris;
-      var info = t.lock();
+      var info = (existingInfo !== undefined) ? existingInfo : t.lock();
       playSfx("drop");
       if (t.awaiting) {
         var res = t.resolve();
-        var cleared = (res && (res.cleared || res.lines)) || (info && info.rows ? info.rows.length : 0) || 0;
+        var cleared = (res && res.cleared) ? res.cleared : (info && info.rows ? info.rows.length : 0);
         if (cleared > 0) {
           playSfx("clear");
           var sc = swap.recordClear("tetris", cleared);
@@ -266,7 +266,6 @@
       var k = (e.key || "").toLowerCase();
       if (k === "escape") {
         e.preventDefault();
-        if (isVersus && vsHooks.onLeave) { vsHooks.onLeave(); return; }
         close();
         if (NT.UI && NT.UI.goMenu) NT.UI.goMenu();
         return;
@@ -274,7 +273,7 @@
       if (k === "p" && !isVersus) { e.preventDefault(); togglePause(); return; }
       if (k === "r" && !isVersus) { e.preventDefault(); restart(); return; }
       if (phase === "over") {
-        if (!isVersus && (k === " " || k === "enter")) { e.preventDefault(); restart(); }
+        if (k === " " || k === "enter") { e.preventDefault(); restart(); }
         return;
       }
       if (phase !== "play") return;
@@ -379,8 +378,7 @@
             }
           }
         }
-        var pIdx = (t.piece_index !== undefined ? t.piece_index : (t.kind || 0));
-        ctx.fillStyle = TETRIS_COLORS[pIdx % TETRIS_COLORS.length] || "#00f5ff";
+        ctx.fillStyle = TETRIS_COLORS[(t.piece_index || 0) % TETRIS_COLORS.length] || "#00f5ff";
         for (var r2 = 0; r2 < t.shape.length; r2++) {
           for (var c2 = 0; c2 < t.shape[r2].length; c2++) {
             if (!t.shape[r2][c2]) continue;
@@ -651,13 +649,7 @@
       setStatus("⚠️ " + from + " 에게 " + n + "줄 공격 받음!");
     }
     function setStatus(text) { if (el.swapStatus) el.swapStatus.textContent = text || ""; }
-    function setTargetLabel(text) {
-      if (!el.swapTargetBtn) return;
-      el.swapTargetBtn.textContent = "🎯 " + (text || "무작위");
-      var sm = doc.createElement("small");
-      sm.textContent = "공격 대상";
-      el.swapTargetBtn.appendChild(sm);
-    }
+    function setTargetLabel(text) { if (el.swapTargetBtn) el.swapTargetBtn.innerHTML = "🎯 " + (text || "무작위") + "<small>공격 대상</small>"; }
     function stopForResult(text) { phase = "over"; setBanner(text || "대전 종료", "", "#ffd60a", 4000); }
 
     function close() {
