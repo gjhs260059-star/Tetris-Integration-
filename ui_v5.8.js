@@ -523,7 +523,7 @@
   function drawPreviews() { return R.drawPreviews(); }
   function fxFrame(t) { return R.fxFrame(t); }
   function drawSpec() { return R.drawSpec(); }
-  function spectating() { return R.spectating(); }
+  function spectating() { return !!(runner && runner.spectating); }
 
   function updateTimeLabel() {
     if (!runner) return;
@@ -1398,7 +1398,7 @@
   }
 
   NT.UI = {
-    version: "6.1.2",
+    version: "6.1.3",
     notifyMatchStart: function (msg) { return matchNotifier.notify(msg); },
     requestOsNotify: function (cb) {
       if (!global.Notification) { if (cb) cb("unsupported"); return; }

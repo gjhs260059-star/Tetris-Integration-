@@ -163,14 +163,14 @@
       if (swap.tetris.hold()) playSfx("hold");
     }
 
-    function lockTetrisPiece(existingInfo) {
+    function lockTetrisPiece(preLockedInfo) {
       if (!swap) return;
       var t = swap.tetris;
-      var info = (existingInfo !== undefined) ? existingInfo : t.lock();
+      var info = preLockedInfo !== undefined ? preLockedInfo : t.lock();
       playSfx("drop");
       if (t.awaiting) {
         var res = t.resolve();
-        var cleared = (res && res.cleared) ? res.cleared : (info && info.rows ? info.rows.length : 0);
+        var cleared = (res && res.lines) ? res.lines : (info && info.lines ? info.lines : 0);
         if (cleared > 0) {
           playSfx("clear");
           var sc = swap.recordClear("tetris", cleared);
@@ -378,7 +378,7 @@
             }
           }
         }
-        ctx.fillStyle = TETRIS_COLORS[(t.piece_index || 0) % TETRIS_COLORS.length] || "#00f5ff";
+        ctx.fillStyle = TETRIS_COLORS[(t.kind || 0) % TETRIS_COLORS.length] || "#00f5ff";
         for (var r2 = 0; r2 < t.shape.length; r2++) {
           for (var c2 = 0; c2 < t.shape[r2].length; c2++) {
             if (!t.shape[r2][c2]) continue;

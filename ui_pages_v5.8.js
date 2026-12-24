@@ -667,18 +667,30 @@
 
     var WEB_PATCH_NOTES = [
       {
-        version: "6.1.2",
-        date: "2026-12-18",
-        title: "스왑 하드드롭 즉시사망 · 렌더러 ReferenceError 수정",
+        version: "6.1.3",
+        date: "2026-12-24",
+        title: "스왑 모드 하드드롭(Space) 즉시 탈락 버그 수정",
         sections: [
           {
             name: "수정",
             items: [
-              "ui_renderer_v5.11.js의 미치환 runner/lastSummary/lastRank 참조 21곳을 env getter(_runner, _lastSummary, _lastRank)로 수정해 클래식/스프린트/치즈/울트라 첫 프레임 ReferenceError 해결",
-              "ui_v5.8.js에서 spectating() 래퍼 누락 및 createUIRenderer(env)의 getLastSummary/getLastRank 전달 누락 수정",
-              "swap_ui_v5.12.js 하드드롭 시 hard_drop()과 lockTetrisPiece()가 lock()을 중복 호출해 첫 드롭에 즉시 탑아웃되던 버그 수정",
-              "swap_ui_v5.12.js 줄 삭제 결과 키 불일치(res.lines → res.cleared) 및 활성 블록 색상 키(t.kind → t.piece_index) 수정",
-              "렌더러 및 스왑 하드드롭 회귀 테스트(tests/test_v612_regressions.test.js) 추가"
+              "swap_ui_v5.12.js doHardDrop()에서 hard_drop()이 이미 내부 lock()을 호출한 뒤 lockTetrisPiece()가 lock()을 한 번 더 호출해 새로 스폰된 블록이 상단 lockout(즉시 탈락)되던 버그 수정",
+              "스왑 모드 하드드롭 회귀 테스트 추가 및 전체 JS·CSS 캐시 버스팅 쿼리(?v=6.1.3) · sw.js 캐시명 neontetris-mobile-v6.1.3 갱신"
+            ]
+          }
+        ]
+      },
+      {
+        version: "6.1.2",
+        date: "2026-12-18",
+        title: "게임 보드 블록 미표시(ReferenceError) 수정",
+        sections: [
+          {
+            name: "수정",
+            items: [
+              "ui_renderer_v5.11.js 내부 미정의 전역 참조(runner · lastSummary · lastRank)를 _runner() / _lastSummary() / _lastRank() 접근자로 수정하고 bg === \"_screen()\" 오타를 \"screen\"으로 복구",
+              "ui_v5.8.js에서 누락된 spectating() 헬퍼를 추가해 게임 시작 시 updateLabels() ReferenceError 해결",
+              "전체 JS·CSS 캐시 버스팅 쿼리(?v=6.1.2) 및 sw.js 캐시명 neontetris-mobile-v6.1.2 갱신"
             ]
           }
         ]
